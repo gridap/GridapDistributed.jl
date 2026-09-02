@@ -29,7 +29,7 @@ function generate_distributed_constraints(
   return generate_distributed_constraints(
     sDOF_gids, mfdof_gids, mddof_gids, 
     sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-    sDOF_to_DOFs, sDOF_to_coeffs
+    sDOF_to_DOFs, sDOF_to_coeffs, spaces
   )
 end
 
@@ -46,14 +46,14 @@ function generate_distributed_constraints(
   return generate_distributed_constraints(
     sDOF_gids, mfdof_gids, mddof_gids,
     sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-    sDOF_to_DOFs, sDOF_to_coeffs
+    sDOF_to_DOFs, sDOF_to_coeffs, spaces
   )
 end
 
 function generate_distributed_constraints(
   sDOF_gids::PRange, mfdof_gids::PRange, mddof_gids::PRange,
   sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-  sDOF_to_DOFs, sDOF_to_coeffs
+  sDOF_to_DOFs, sDOF_to_coeffs, spaces
 )
 
   DOF_gids, offsets = concatenate_constraint_gids(
@@ -64,13 +64,13 @@ function generate_distributed_constraints(
     sDOF_gids, DOF_gids, sDOF_to_DOFs, sDOF_to_coeffs
   )
 
-  new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof = reindex_constraints!(
+  new_n_fdofs, new_n_ddofs, new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof = reindex_constraints!(
     sDOF_gids, mfdof_gids, mddof_gids,
     sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-    sDOF_to_DOFs, new_DOFs, offsets
+    sDOF_to_DOFs, new_DOFs, offsets, spaces
   )
 
-  return sDOF_gids, new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs
+  return sDOF_gids, new_n_fdofs, new_n_ddofs, new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs
 end
 
 ###########################################################################################
@@ -295,19 +295,22 @@ end
 function reindex_constraints!(
   sDOF_gids::PRange, mfdof_gids::PRange, mddof_gids::PRange,
   sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-  sDOF_to_DOFs, new_DOFs, offsets
+  sDOF_to_DOFs, new_DOFs, offsets, spaces
 )
-  new_mfdof_indices, new_mddof_indices, mDOF_to_dof, sDOF_to_dof = map(
+  new_n_fdofs, new_n_ddofs, new_mfdof_indices, new_mddof_indices, mDOF_to_dof, sDOF_to_dof = map(
     partition(mfdof_gids), partition(mddof_gids),
     sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-    sDOF_to_DOFs, new_DOFs
+    sDOF_to_DOFs, new_DOFs, spaces
   ) do mfdof_ids, mddof_ids,
-      sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-      sDOF_to_DOFs, new_DOFs
+  sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
+  sDOF_to_DOFs, new_DOFs, spaces
 
     n_DOFs   = length(DOF_to_mDOF)
     n_mfdofs = length(mfdof_to_DOF)
     n_mddofs = length(mddof_to_DOF)
+
+    n_fdofs = num_free_dofs(spaces)
+    n_ddofs = num_dirichlet_dofs(spaces)
 
     # Classify each fictitious DOF as mfdof or mddof using its global DOF gid,
     # assign it a new local mDOF lid, and record the DOF_lid → signed_mDOF_lid
@@ -332,6 +335,8 @@ function reindex_constraints!(
         DOF_lid_to_signed_mDOF[DOF_lid] = -mddof_lid
       end
     end
+    new_n_fdofs = n_fdofs + n_new_mfdofs
+    new_n_ddofs = n_ddofs + n_new_mddofs
 
     # Reindex sDOF_to_DOFs.data in-place: local DOF indices → signed local mDOF indices
     data = sDOF_to_DOFs.data
@@ -350,21 +355,23 @@ function reindex_constraints!(
     for (mfdof, DOF) in enumerate(mfdof_to_DOF)
       mDOF_to_dof[mfdof] = DOF_to_dof[DOF]
     end
+    mDOF_to_dof[(n_mfdofs+1):(n_mfdofs+n_new_mfdofs)] .= Int32.(n_fdofs .+ (1:n_new_mfdofs)) # new fictitious fdofs
     mddof_offset = n_mfdofs + n_new_mfdofs
     for (mddof, DOF) in enumerate(mddof_to_DOF)
-      mDOF_to_dof[mddof_offset + mddof] = DOF_to_dof[DOF]
+      mDOF_to_dof[mddof_offset+mddof] = DOF_to_dof[DOF]
     end
+    mDOF_to_dof[(mddof_offset+n_mddofs+1):end] .= Int32.(-n_ddofs .- (1:n_new_mddofs)) # new fictitious ddofs
 
     sDOF_to_dof = DOF_to_dof[sDOF_to_DOF]
 
     new_mfdof_ids = expand_gids(mfdof_ids, new_mfdof)
     new_mddof_ids = expand_gids(mddof_ids, new_mddof)
-    return new_mfdof_ids, new_mddof_ids, mDOF_to_dof, sDOF_to_dof
+    return new_n_fdofs, new_n_ddofs, new_mfdof_ids, new_mddof_ids, mDOF_to_dof, sDOF_to_dof
   end |> tuple_of_arrays
 
   new_mfdof_gids = PRange(new_mfdof_indices)
   new_mddof_gids = PRange(new_mddof_indices)
-  return new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof
+  return new_n_fdofs, new_n_ddofs, new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof
 end
 
 # Can be replaced by union_ghost in PartitionedArrays v0.5
