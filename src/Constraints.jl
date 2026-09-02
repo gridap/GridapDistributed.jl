@@ -20,11 +20,9 @@ function generate_distributed_constraints(
   sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof = 
     generate_constraint_gids(cell_gids, spaces, dof_is_slave)
 
-  map(sDOF_to_DOF, _sDOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs) do sDOF_to_DOF, _sDOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs
-    @notimplementedif sDOF_to_DOF != _sDOF_to_dof """
-      TODO: Apply permutation to tables
-    """
-  end
+  sDOF_to_DOFs, sDOF_to_coeffs = permute_constraints!(
+    sDOF_to_DOF, _sDOF_to_dof, DOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs
+  )
 
   return generate_distributed_constraints(
     sDOF_gids, mfdof_gids, mddof_gids, 
@@ -413,6 +411,67 @@ function concatenate_constraint_gids(
     LocalIndices(offsets[end], part_id(s_ids), lid_to_gid, lid_to_owner)
   end
   return PRange(DOF_gids_indices), offsets
+end
+
+function reindex_table(table::Table, p::AbstractVector)
+  ptrs = table.ptrs
+  data = table.data
+  n_rows = length(p)
+  new_ptrs = similar(ptrs, eltype(ptrs), n_rows + 1)
+  new_ptrs[1] = 1
+  @inbounds for (i, id) in enumerate(p)
+    new_ptrs[i+1] = ptrs[id+1] - ptrs[id]
+  end
+  Arrays.length_to_ptrs!(new_ptrs)
+  ndata = new_ptrs[end] - 1
+  new_data = similar(data, eltype(data), ndata)
+  @inbounds for (i, id) in enumerate(p)
+    n = ptrs[id+1] - ptrs[id]
+    p1 = new_ptrs[i] - 1
+    p2 = ptrs[id] - 1
+    for j in 1:n
+      new_data[p1+j] = data[p2+j]
+    end
+  end
+  return Table(new_data, new_ptrs)
+end
+
+function reindex_tables(p::AbstractVector, sDOF_to_DOFs::Table, sDOF_to_coeffs::Table)
+  dof_ptrs = sDOF_to_DOFs.ptrs
+  coeff_ptrs = sDOF_to_coeffs.ptrs
+  n_rows = length(p)
+  new_ptrs = similar(dof_ptrs, eltype(dof_ptrs), n_rows + 1)
+  new_ptrs[1] = 1
+  @inbounds for (i, id) in enumerate(p)
+    new_ptrs[i+1] = dof_ptrs[id+1] - dof_ptrs[id]
+  end
+  Arrays.length_to_ptrs!(new_ptrs)
+  ndata = new_ptrs[end] - 1
+  new_dofs_data = similar(sDOF_to_DOFs.data, eltype(sDOF_to_DOFs.data), ndata)
+  new_coeffs_data = similar(sDOF_to_coeffs.data, eltype(sDOF_to_coeffs.data), ndata)
+  @inbounds for (i, id) in enumerate(p)
+    n = dof_ptrs[id+1] - dof_ptrs[id]
+    p_dst = new_ptrs[i] - 1
+    p_dof = dof_ptrs[id] - 1
+    p_coeff = coeff_ptrs[id] - 1
+    for j in 1:n
+      new_dofs_data[p_dst+j] = sDOF_to_DOFs.data[p_dof+j]
+      new_coeffs_data[p_dst+j] = sDOF_to_coeffs.data[p_coeff+j]
+    end
+  end
+  return Table(new_dofs_data, new_ptrs), Table(new_coeffs_data, copy(new_ptrs))
+end
+
+function permute_constraints!(
+  sDOF_to_DOF, _sDOF_to_dof, DOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs
+)
+  map(sDOF_to_DOF, _sDOF_to_dof, DOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs) do sDOF_to_DOF, _sDOF_to_dof, DOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs
+    sDOF_to_DOF == _sDOF_to_dof && return sDOF_to_DOFs, sDOF_to_coeffs
+    sDOF_to_dof = DOF_to_dof[sDOF_to_DOF]
+    p = indexin(sDOF_to_dof, _sDOF_to_dof)
+    sDOF_to_DOFs, sDOF_to_coeffs = reindex_tables(p, sDOF_to_DOFs, sDOF_to_coeffs)
+    return sDOF_to_DOFs, sDOF_to_coeffs
+  end |> tuple_of_arrays
 end
 
 ###########################################################################################
