@@ -155,14 +155,14 @@ function generate_distributed_constraints(
   sDOF_gids = PRange(sDOF_indices)
 
   # Reindex DOF tables to signed mDOF indices, expand mfdof/mddof gids, etc..
-  new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof = reindex_constraints!(
+  new_n_fdofs, new_n_ddofs, new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof = reindex_constraints!(
     sDOF_gids, mfdof_gids, mddof_gids,
     sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-    sDOF_to_DOFs, new_DOFs, offsets
+    sDOF_to_DOFs, new_DOFs, offsets, spaces
   )
   sDOF_to_mdofs = sDOF_to_DOFs # Has been reindexed!
 
-  return sDOF_gids, new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof, sDOF_to_mdofs, sDOF_to_coeffs
+  return sDOF_gids, new_n_fdofs, new_n_ddofs, new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof, sDOF_to_mdofs, sDOF_to_coeffs
 end
 
 ###########################################################################################
