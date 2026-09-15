@@ -241,35 +241,44 @@ function consistent_constraints!(
 )
 
   # Map to global dofs
-  map(sDOF_to_DOFs, partition(DOF_gids)) do sDOF_to_DOFs, DOF_ids
+  sDOF_to_owners = map(sDOF_to_DOFs, partition(DOF_gids)) do sDOF_to_DOFs, DOF_ids
     l2g = local_to_global(DOF_ids)
+    l2o = local_to_owner(DOF_ids)
     data = sDOF_to_DOFs.data
+    owners = zeros(eltype(l2o), length(data))
     for k in eachindex(data)
       iszero(data[k]) && continue
+      owners[k] = l2o[data[k]]
       data[k] = l2g[data[k]]
     end
+    return Table(owners, sDOF_to_DOFs.ptrs)
   end
 
   t1 = consistent!(PVector(map(jagged_array,sDOF_to_DOFs), partition(sDOF_gids)))
-  t2 = consistent!(PVector(map(jagged_array,sDOF_to_coeffs), partition(sDOF_gids)))
-  wait(t1)
+  t2 = consistent!(PVector(map(jagged_array,sDOF_to_owners), partition(sDOF_gids)))
+  t3 = consistent!(PVector(map(jagged_array,sDOF_to_coeffs), partition(sDOF_gids)))
+  wait(t1); wait(t2);
 
   # Map to local dofs, gather external DOFs
-  new_DOFs = map(sDOF_to_DOFs, partition(DOF_gids), partition(sDOF_gids)) do sDOF_to_DOFs, DOF_ids, sDOF_ids
+  new_DOFs = map(sDOF_to_DOFs, sDOF_to_owners, partition(DOF_gids), partition(sDOF_gids)) do sDOF_to_DOFs, sDOF_to_owners, DOF_ids, sDOF_ids
     rank = part_id(DOF_ids)
     n_DOF = length(DOF_ids)
     ptrs = sDOF_to_DOFs.ptrs
     data = sDOF_to_DOFs.data
+    owners = sDOF_to_owners.data
     g2l = global_to_local(DOF_ids)
     new_DOFs = Dict{Int,Tuple{Int32,Int32}}()
     for (sdof,owner) in enumerate(local_to_owner(sDOF_ids))
       for k in ptrs[sdof]:ptrs[sdof+1]-1
-        @assert !iszero(data[k]) # All entries should be nonzero after communication
+        @assert !iszero(data[k]) && !iszero(owners[k])
         gid = data[k]
         lid = g2l[gid]
         if iszero(lid) # Remote DOF
-          lid, dof_owner = get!(new_DOFs,gid,(n_DOF+1,owner))
-          @assert isequal(dof_owner, owner) && !isequal(owner, rank)
+          _dof_owner = owners[k]
+          lid, dof_owner = get!(new_DOFs,gid,(n_DOF+1,_dof_owner))
+          @assert isequal(dof_owner, _dof_owner) "$dof_owner != $_dof_owner"
+          @assert !isequal(dof_owner, rank) "$dof_owner == $rank"
+          @assert !isequal(owner, rank) "$owner == $rank"
           n_DOF += isequal(lid,n_DOF+1) # Only increment if new
         end
         data[k] = lid
@@ -278,7 +287,7 @@ function consistent_constraints!(
     return new_DOFs
   end
 
-  wait(t2)
+  wait(t3)
   return new_DOFs
 end
 
