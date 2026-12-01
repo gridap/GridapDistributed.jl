@@ -207,6 +207,166 @@ function SparseArrays.findnz(A::PartitionedArrays.SubSparseMatrix)
   return I[mask], J[mask], V[mask]
 end
 
+# Consistent sparse matrices, for non-split (CSC/CSR) local matrices
+#
+# PartitionedArrays implements `consistent(A::PSparseMatrix,rows_co;reuse)` and
+# `consistent!(B,A,cache)` only for split-format local matrices. These methods add the
+# non-split case, and are meant to be moved to PartitionedArrays. There, `FakeTask() do` becomes
+# `@fake_async` (the macro does not work outside PartitionedArrays: it is not hygienic).
+
+function PArrays.psparse_consistent_impl(
+  A,
+  ::Type{<:AbstractSparseMatrix},
+  rows_co;
+  reuse=Val(false)
+)
+  function setup_snd(A,parts_snd,lids_snd,rows_fa,rows_co,cols_fa)
+    # For each own row, the parts that have it as a ghost
+    local_to_own_row_co = local_to_own(rows_co)
+    own_to_ps_ptrs = zeros(Int32,own_length(rows_co)+1)
+    for lids in lids_snd
+      for li in lids
+        own_to_ps_ptrs[local_to_own_row_co[li]+1] += 1
+      end
+    end
+    PArrays.length_to_ptrs!(own_to_ps_ptrs)
+    own_to_ps_data = zeros(Int32,own_to_ps_ptrs[end]-1)
+    for (p,lids) in enumerate(lids_snd)
+      for li in lids
+        o = local_to_own_row_co[li]
+        own_to_ps_data[own_to_ps_ptrs[o]] = p
+        own_to_ps_ptrs[o] += 1
+      end
+    end
+    PArrays.rewind_ptrs!(own_to_ps_ptrs)
+    own_to_ps = JaggedArray(own_to_ps_data,own_to_ps_ptrs)
+    # Send the own rows of A. Its ghost rows are ignored (A is assembled).
+    local_to_own_row = local_to_own(rows_fa)
+    local_to_global_row = local_to_global(rows_fa)
+    local_to_global_col = local_to_global(cols_fa)
+    ptrs = zeros(Int32,length(parts_snd)+1)
+    for (i,j,v) in nziterator(A)
+      o = local_to_own_row[i]
+      o == 0 && continue
+      for p in own_to_ps[o]
+        ptrs[p+1] += 1
+      end
+    end
+    PArrays.length_to_ptrs!(ptrs)
+    ndata = ptrs[end]-1
+    I_snd = JaggedArray(zeros(Int,ndata),ptrs)
+    J_snd = JaggedArray(zeros(Int,ndata),ptrs)
+    V_snd = JaggedArray(zeros(eltype(A),ndata),ptrs)
+    k_snd = JaggedArray(zeros(Int32,ndata),ptrs)
+    for (k,(i,j,v)) in enumerate(nziterator(A))
+      o = local_to_own_row[i]
+      o == 0 && continue
+      for p in own_to_ps[o]
+        q = ptrs[p]
+        I_snd.data[q] = local_to_global_row[i]
+        J_snd.data[q] = local_to_global_col[j]
+        V_snd.data[q] = v
+        k_snd.data[q] = k
+        ptrs[p] += 1
+      end
+    end
+    PArrays.rewind_ptrs!(ptrs)
+    (;parts_snd,I_snd,J_snd,V_snd,k_snd)
+  end
+  function finalize(A,cache_snd,parts_rcv,I_rcv,J_rcv,V_rcv,rows_fa,rows_co,cols_co)
+    # Coo triplets of B: the nonzeros of A, then the received ones.
+    # The ghost rows of A get row id 0, and are skipped by sparse_matrix.
+    # The local col ids of A are still valid in cols_co, since union_ghost
+    # only appends new ghosts.
+    local_to_own_row = local_to_own(rows_fa)
+    own_to_local_row = own_to_local(rows_co)
+    I_A = zeros(Int,nnz(A))
+    J_A = zeros(Int,nnz(A))
+    for (k,(i,j,v)) in enumerate(nziterator(A))
+      o = local_to_own_row[i]
+      I_A[k] = o == 0 ? 0 : own_to_local_row[o]
+      J_A[k] = j
+    end
+    map_global_to_local!(I_rcv.data,rows_co)
+    map_global_to_local!(J_rcv.data,cols_co)
+    I = vcat(I_A,I_rcv.data)
+    J = vcat(J_A,J_rcv.data)
+    V = vcat(nonzeros(A),V_rcv.data)
+    m = local_length(rows_co)
+    n = local_length(cols_co)
+    values, K = sparse_matrix(typeof(A),I,J,V,m,n;reuse=true)
+    K_own = K[1:nnz(A)]
+    K_rcv = K[(nnz(A)+1):end]
+    parts_snd = cache_snd.parts_snd
+    k_snd = cache_snd.k_snd
+    V_snd = cache_snd.V_snd
+    cache = (;parts_snd,parts_rcv,k_snd,V_snd,V_rcv,K_own,K_rcv)
+    values, cache
+  end
+  @assert PArrays.matching_own_indices(axes(A,1),PRange(rows_co))
+  rows_fa = partition(axes(A,1))
+  cols_fa = partition(axes(A,2))
+  # snd and rcv are swapped on purpose
+  parts_rcv, parts_snd = assembly_neighbors(rows_co)
+  _, lids_snd = assembly_local_indices(rows_co)
+  cache_snd = map(setup_snd,partition(A),parts_snd,lids_snd,rows_fa,rows_co,cols_fa)
+  I_snd = map(i->i.I_snd,cache_snd)
+  J_snd = map(i->i.J_snd,cache_snd)
+  V_snd = map(i->i.V_snd,cache_snd)
+  graph = ExchangeGraph(parts_snd,parts_rcv)
+  t_I = exchange(I_snd,graph)
+  t_J = exchange(J_snd,graph)
+  t_V = exchange(V_snd,graph)
+  PArrays.FakeTask() do
+    I_rcv = fetch(t_I)
+    J_rcv = fetch(t_J)
+    V_rcv = fetch(t_V)
+    J_rcv_data = map(x->x.data,J_rcv)
+    J_rcv_owner = find_owner(cols_fa,J_rcv_data)
+    cols_co = map(union_ghost,cols_fa,J_rcv_data,J_rcv_owner)
+    values, cache = map(
+      finalize,partition(A),cache_snd,parts_rcv,I_rcv,J_rcv,V_rcv,rows_fa,rows_co,cols_co
+    ) |> tuple_of_arrays
+    B = PSparseMatrix(values,rows_co,cols_co,A.assembled)
+    if PArrays.val_parameter(reuse) == false
+      B
+    else
+      B, cache
+    end
+  end
+end
+
+function PArrays.psparse_consistent_impl!(B,A,::Type{<:AbstractSparseMatrix},cache)
+  function setup_snd(A,cache)
+    msg = "consistent!(B,A,cache) needs B,cache = consistent(A0,rows;reuse=true)|>fetch, with A0 of the same sparsity pattern as A"
+    @assert nnz(A) == length(cache.K_own) msg
+    A_nonzeros = nonzeros(A)
+    V_snd_data = cache.V_snd.data
+    for (p,k) in enumerate(cache.k_snd.data)
+      V_snd_data[p] = A_nonzeros[k]
+    end
+  end
+  function setup_own(B,A,cache)
+    sparse_matrix!(B,nonzeros(A),cache.K_own)
+  end
+  function setup_rcv(B,cache)
+    sparse_matrix!(B,cache.V_rcv.data,cache.K_rcv;reset=false)
+  end
+  foreach(setup_snd,partition(A),cache)
+  parts_snd = map(i->i.parts_snd,cache)
+  parts_rcv = map(i->i.parts_rcv,cache)
+  V_snd = map(i->i.V_snd,cache)
+  V_rcv = map(i->i.V_rcv,cache)
+  graph = ExchangeGraph(parts_snd,parts_rcv)
+  t = exchange!(V_rcv,V_snd,graph)
+  foreach(setup_own,partition(B),partition(A),cache) # Overlaps with the communication
+  PArrays.FakeTask() do
+    wait(t)
+    foreach(setup_rcv,partition(B),cache)
+    B
+  end
+end
+
 # Async tasks
 
 const empty_async_task = PartitionedArrays.FakeTask(() -> nothing)
@@ -215,14 +375,8 @@ Base.copy(a::MPIArray) = map(copy, a)
 
 # Linear algebra
 
-function LinearAlgebra.axpy!(α,x::PVector,y::PVector)
-  @check matching_local_indices(partition(axes(x,1)),partition(axes(y,1)))
-  foreach(partition(x),partition(y)) do x,y
-    LinearAlgebra.axpy!(α,x,y)
-  end
-  consistent!(y) |> wait
-  return y
-end
+# NOTE: `LinearAlgebra.axpy!(::Number,::PVector,::PVector)` comes from PartitionedArrays
+# (>= 0.5.8). It only updates the own values of `y`, i.e. ghost values are NOT made consistent.
 
 
 function Algebra.axpy_entries!(
@@ -353,6 +507,10 @@ function change_parts(x::Union{MPIArray,DebugArray,Nothing,MPIVoidVector}, new_p
   end
   return x_new
 end
+
+# Apply `f` to `x` (unless `x` is `nothing`, i.e. this rank had no data) before changing parts.
+change_parts(f::Function, x, new_parts; kwargs...) = change_parts(f(x), new_parts; kwargs...)
+change_parts(f::Function, x::Nothing, new_parts; kwargs...) = change_parts(nothing, new_parts; kwargs...)
 
 """
     generate_subparts(parts, new_comm_size) -> AbstractArray

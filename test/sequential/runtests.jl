@@ -47,6 +47,7 @@ if TESTCASE ∈ ("all", "seq-misc")
   @time @testset "BlockSparseMatrixAssemblers" begin
     include("BlockSparseMatrixAssemblersTests.jl")
   end
+  @time @testset "PArraysExtras" begin include("PArraysExtrasTests.jl") end
 end
 
 end # module

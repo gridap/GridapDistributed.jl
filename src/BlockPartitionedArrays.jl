@@ -131,7 +131,7 @@ function Base.similar(a::BlockPMatrix,::Type{T},inds::Tuple{<:BlockPRange,<:Bloc
     ) do local_mat,row_inds,col_inds
       PartitionedArrays.allocate_local_values(local_mat,T,row_inds,col_inds)
     end
-    PSparseMatrix(new_partition,partition(rows),partition(cols),false)
+    PSparseMatrix(new_partition,partition(rows),partition(cols),a.blocks[I].assembled)
   end
   return BlockPArray(vals,inds)
 end
@@ -297,24 +297,27 @@ function PartitionedArrays.local_values(a::BlockPArray)
   return map(mortar,vals)
 end
 
-function PartitionedArrays.own_values(a::BlockPArray)
+# As in PartitionedArrays 0.5, vectors have own/ghost values, and matrices have
+# own_own/own_ghost/ghost_own/ghost_ghost values (`own_values`/`ghost_values` are
+# not defined for matrices).
+
+function PartitionedArrays.own_values(a::BlockPVector)
   vals = map(own_values,blocks(a)) |> to_parray_of_arrays
   return map(mortar,vals)
 end
 
-function PartitionedArrays.ghost_values(a::BlockPArray)
+function PartitionedArrays.ghost_values(a::BlockPVector)
   vals = map(ghost_values,blocks(a)) |> to_parray_of_arrays
   return map(mortar,vals)
 end
 
-function PartitionedArrays.own_ghost_values(a::BlockPMatrix)
-  vals = map(own_ghost_values,blocks(a)) |> to_parray_of_arrays
-  return map(mortar,vals)
-end
-
-function PartitionedArrays.ghost_own_values(a::BlockPMatrix)
-  vals = map(ghost_own_values,blocks(a)) |> to_parray_of_arrays
-  return map(mortar,vals)
+for f in (:own_own_values,:own_ghost_values,:ghost_own_values,:ghost_ghost_values)
+  @eval begin
+    function PartitionedArrays.$f(a::BlockPMatrix)
+      vals = map($f,blocks(a)) |> to_parray_of_arrays
+      return map(mortar,vals)
+    end
+  end
 end
 
 # LinearAlgebra API

@@ -52,13 +52,20 @@ function main(distribute, parts)
 
   m2 = similar(m, (block_range, block_range))
   @test blocksize(m2) == (2,2)
+  # similar keeps each block's assembled flag (as PA's similar(::PSparseMatrix) does)
+  @test all(i -> blocks(m2)[i].assembled == blocks(m)[i].assembled, eachindex(blocks(m)))
 
   # PartitionedArrays matrix API
   assemble!(m)  |> wait
   LinearAlgebra.fillstored!(m, 0.0)
   partition(m)
+  own_own_values(m)
   own_ghost_values(m)
   ghost_own_values(m)
+  ghost_ghost_values(m)
+  # As in PA 0.5, own_values/ghost_values are only defined for vectors
+  @test_throws MethodError own_values(m)
+  @test_throws MethodError ghost_values(m)
 
   # local_views on matrix (exercises BUG5 fix: correct I[1]/I[2] indexing)
   local_views(m)

@@ -52,6 +52,7 @@ if TESTCASE ∈ ("all", "mpi-misc")
     include("BlockSparseMatrixAssemblersTests.jl")
   end
   @time @testset "BlockPartitionedArrays" begin include("BlockPartitionedArraysTests.jl") end
+  @time @testset "PArraysExtras"          begin include("PArraysExtrasTests.jl") end
   @time @testset "Visualization"          begin include("VisualizationTests.jl") end
   @time @testset "Autodiff"               begin include("AutodiffTests.jl") end
   @time @testset "MacroDiscreteModels"    begin include("MacroDiscreteModelsTests.jl") end
