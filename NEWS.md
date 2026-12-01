@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added support for Gridap 0.20.11. Compat changed to Gridap 0.20.11, since Gridap PR[#1349](https://github.com/gridap/Gridap.jl/pull/1349) broke some FESpaces. Since PR[#216](https://github.com/gridap/GridapDistributed.jl/pull/216).
 
+### Fixed
+
+- `ZeroMeanFESpace` on non-partition of unity shape-function bases, the implementation is more general and guarded now. Since PR[#215](https://github.com/gridap/GridapDistributed.jl/pull/215).
+
 ## [0.4.17] - 2026-06-01
 
 ### Added
