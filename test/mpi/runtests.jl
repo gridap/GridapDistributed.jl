@@ -26,6 +26,7 @@ if TESTCASE ∈ ("all", "mpi-physics")
   @time @testset "StokesOpenBoundary" begin include("StokesOpenBoundaryTests.jl") end
   @time @testset "StokesHdivDG"       begin include("StokesHdivDGTests.jl") end
   @time @testset "HcurlProjection"    begin include("HcurlProjectionTests.jl") end
+  @time @testset "MomentBasedFESpaces" begin include("MomentBasedFESpacesTests.jl") end
 end
 
 if TESTCASE ∈ ("all", "mpi-transient")

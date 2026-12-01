@@ -5,7 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0] - Unreleased
+
+### Changed
+
+- Updated to PartitionedArrays v0.5. This is a breaking release, see the update manual in the documentation. Since PR[#157](https://github.com/gridap/GridapDistributed.jl/pull/157).
+
+## [0.4.18] - 2026-11-11
+
+### Added
+
+- Added support for Gridap 0.20.11. Compat changed to Gridap 0.20.11, since Gridap PR[#1349](https://github.com/gridap/Gridap.jl/pull/1349) broke some FESpaces. Since PR[#216](https://github.com/gridap/GridapDistributed.jl/pull/216).
+
+## [0.4.17] - 2026-06-01
+
+### Added
+
+- Added tag support for AD to align with Gridap[#1181](https://github.com/gridap/Gridap.jl/pull/1181) and Gridap[#1297](https://github.com/gridap/Gridap.jl/pull/1297). Since PR[#204](https://github.com/gridap/GridapDistributed.jl/pull/204).
+
+### Fixed
+
+- Fixed bug in `TrialFESpace!`. Since PR[#208](https://github.com/gridap/GridapDistributed.jl/pull/208).
 
 ## [0.4.16] - 2026-04-29
 
@@ -21,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.14] - 2026-03-20
 
-### Changed 
+### Changed
 
 - Added support for Gridap 0.20.0. Since PR[#200](https://github.com/gridap/GridapDistributed.jl/pull/200).
 
