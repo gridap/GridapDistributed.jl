@@ -857,7 +857,7 @@ end
 end
 
 @inline function filter_cells_when_needed(
-  portion::Union{NoGhost,Assembled},cell_gids,trian)
+  portion::Union{NoGhost,Assembled,SubAssembled},cell_gids,trian)
   return remove_ghost_cells(trian,cell_gids)
 end
 

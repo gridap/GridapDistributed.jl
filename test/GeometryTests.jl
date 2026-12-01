@@ -70,6 +70,14 @@ function test_model(model)
   Γ = Boundary(no_ghost,model,tags="boundary")
   @test num_cells(Γ) == nbfacets
 
+  # Assembly strategies select the local cells of a triangulation: ghost cells are
+  # kept for LocallyAssembled, and dropped for Assembled and SubAssembled.
+  nlocal(t) = map(num_cells,local_views(t))
+  same(a,b) = reduce(&,map(==,a,b),init=true)
+  @test same(nlocal(Triangulation(LocallyAssembled(),model)),nlocal(Triangulation(with_ghost,model)))
+  @test same(nlocal(Triangulation(Assembled(),model)),nlocal(Triangulation(no_ghost,model)))
+  @test same(nlocal(Triangulation(SubAssembled(),model)),nlocal(Triangulation(no_ghost,model)))
+
   return true
 end
 
