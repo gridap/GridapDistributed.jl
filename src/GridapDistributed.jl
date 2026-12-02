@@ -20,6 +20,7 @@ const PArrays = PartitionedArrays
 using PartitionedArrays: getany
 
 using SparseArrays
+using SparseMatricesCSR: SparseMatrixCSR
 using WriteVTK
 using FillArrays
 using BlockArrays

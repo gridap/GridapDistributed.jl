@@ -367,6 +367,58 @@ function PArrays.psparse_consistent_impl!(B,A,::Type{<:AbstractSparseMatrix},cac
   end
 end
 
+# Split format -> sparse matrix conversion
+#
+# PartitionedArrays stores local matrices in split format (`AbstractSplitMatrix`: own/ghost
+# blocks, plus row/col permutations to the local numbering). Without these methods, converting
+# one to a sparse matrix falls back to the generic (dense, O(m*n)) `AbstractMatrix` methods.
+# These build the local sparse matrix (local numbering, all four blocks) in O(nnz). They are
+# meant to be moved to PartitionedArrays.
+
+function Base.convert(
+  ::Type{SparseMatrixCSC{Tv,Ti}},a::PArrays.AbstractSplitMatrix) where {Tv,Ti}
+  I,J,V = _split_matrix_to_coo(a,Tv,Ti)
+  m,n = size(a)
+  PArrays.compresscoo(SparseMatrixCSC{Tv,Ti},I,J,V,m,n)
+end
+
+function Base.convert(
+  ::Type{SparseMatrixCSR{Bi,Tv,Ti}},a::PArrays.AbstractSplitMatrix) where {Bi,Tv,Ti}
+  I,J,V = _split_matrix_to_coo(a,Tv,Ti)
+  m,n = size(a)
+  PArrays.compresscoo(SparseMatrixCSR{Bi,Tv,Ti},I,J,V,m,n)
+end
+
+# COO triplets of the local matrix, in local numbering.
+function _split_matrix_to_coo(a::PArrays.AbstractSplitMatrix,::Type{Tv},::Type{Ti}) where {Tv,Ti}
+  blocks = a.blocks
+  n_own_rows, n_own_cols = size(blocks.own_own)
+  # `row_permutation[lid]` is the (own, then ghost) block id of local id `lid`: invert it.
+  block_to_local_row = invperm(a.row_permutation)
+  block_to_local_col = invperm(a.col_permutation)
+  n_nz = nnz(blocks.own_own) + nnz(blocks.own_ghost) + nnz(blocks.ghost_own) + nnz(blocks.ghost_ghost)
+  I = Vector{Ti}(undef,n_nz)
+  J = Vector{Ti}(undef,n_nz)
+  V = Vector{Tv}(undef,n_nz)
+  k = 0
+  k = _split_block_to_coo!(I,J,V,k,blocks.own_own,block_to_local_row,block_to_local_col,0,0)
+  k = _split_block_to_coo!(I,J,V,k,blocks.own_ghost,block_to_local_row,block_to_local_col,0,n_own_cols)
+  k = _split_block_to_coo!(I,J,V,k,blocks.ghost_own,block_to_local_row,block_to_local_col,n_own_rows,0)
+  k = _split_block_to_coo!(I,J,V,k,blocks.ghost_ghost,block_to_local_row,block_to_local_col,n_own_rows,n_own_cols)
+  @assert k == n_nz
+  return I, J, V
+end
+
+function _split_block_to_coo!(I,J,V,k,block,block_to_local_row,block_to_local_col,row_offset,col_offset)
+  for (i,j,v) in PArrays.nziterator(block)
+    k += 1
+    I[k] = block_to_local_row[i+row_offset]
+    J[k] = block_to_local_col[j+col_offset]
+    V[k] = v
+  end
+  return k
+end
+
 # Async tasks
 
 const empty_async_task = PartitionedArrays.FakeTask(() -> nothing)

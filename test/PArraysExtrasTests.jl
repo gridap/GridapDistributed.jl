@@ -74,6 +74,41 @@ function test_consistent_pa_matrix(ranks,parts)
   foreach((b,b_split) -> @test(b == b_split),partition(B),partition(B_split))
 end
 
+const SPARSE_TYPES = (
+  SparseMatrixCSC{Float64,Int}, SparseMatrixCSC{Float64,Int32},
+  SparseMatrixCSR{0,Float64,Int32}, SparseMatrixCSR{1,Float64,Int})
+
+function test_split_to_sparse(a::PArrays.AbstractSplitMatrix)
+  dense = Matrix(a) # Reference, through getindex
+  for T in SPARSE_TYPES
+    b = convert(T,a)
+    @test b isa T
+    @test b == dense
+  end
+end
+
+function test_split_to_sparse(ranks,parts)
+  # Split-format matrices built by PartitionedArrays: assembled, and sub-assembled
+  # (non-empty ghost rows)
+  I, J, V, rows, cols = laplacian_fem((10,10),parts,ranks)
+  A = psparse(I,J,V,rows,cols) |> fetch
+  A_sub = psparse(I,J,V,rows,cols;assemble=false) |> fetch
+  foreach(test_split_to_sparse,partition(A))
+  foreach(test_split_to_sparse,partition(A_sub))
+
+  # Non-identity row/col permutations (GenericSplitMatrix), and CSR blocks
+  oo = sparse([1,2,3,3],[1,2,1,3],[1.0,2.0,3.0,4.0],3,3)
+  og = sparse([1,3],[2,1],[5.0,6.0],3,2)
+  go = sparse([2],[3],[7.0],2,3)
+  gg = sparse([1,2],[1,2],[8.0,9.0],2,2)
+  a = PArrays.split_matrix(PArrays.split_matrix_blocks(oo,og,go,gg),[4,1,5,2,3],[2,5,1,4,3])
+  @test a isa PArrays.GenericSplitMatrix
+  test_split_to_sparse(a)
+  csr(b) = convert(SparseMatrixCSR{1,Float64,Int},b)
+  a = PArrays.split_matrix(PArrays.split_matrix_blocks(csr(oo),csr(og),csr(go),csr(gg)),1:5,1:5)
+  test_split_to_sparse(a)
+end
+
 function main(distribute,parts)
   ranks = distribute(LinearIndices((prod(parts),)))
   @testset "consistent(::PSparseMatrix), non-split" begin
@@ -81,6 +116,9 @@ function main(distribute,parts)
     test_consistent_gd_matrix(ranks,parts,SparseMatrixCSR{0,Float64,Int})
     test_consistent_gd_matrix(ranks,parts,SparseMatrixCSR{1,Float64,Int32})
     test_consistent_pa_matrix(ranks,parts)
+  end
+  @testset "convert(::Type{<:SparseMatrix},::AbstractSplitMatrix)" begin
+    test_split_to_sparse(ranks,parts)
   end
 end
 
