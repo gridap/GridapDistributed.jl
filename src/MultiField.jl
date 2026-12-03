@@ -122,7 +122,7 @@ function BlockArrays.blocks(f::DistributedMultiFieldFESpace{<:BlockMultiFieldSty
       space = f[range[1]]
     else
       global_sf_spaces = f.field_fe_space[range]
-      local_sf_spaces  = to_parray_of_arrays(map(local_views,global_sf_spaces))
+      local_sf_spaces  = permute_nesting(map(local_views,global_sf_spaces))
       local_mf_spaces  = map(MultiFieldFESpace,local_sf_spaces)
       vector_type = _find_vector_type(local_mf_spaces,gids)
       space = DistributedMultiFieldFESpace(global_sf_spaces,local_mf_spaces,gids,vector_type)
@@ -390,7 +390,7 @@ end
 
 function local_views(a::MultiField.BlockSparseMatrixAssembler{R,C}) where {R,C}
   assems = a.block_assemblers
-  array = to_parray_of_arrays(map(local_views,assems))
+  array = permute_nesting(map(local_views,assems))
   return map(MultiField.BlockSparseMatrixAssembler{R,C},array)
 end
 
@@ -399,7 +399,7 @@ function local_views(a::MatrixBlock,rows,cols)
   array = map(idx) do I
     local_views(a[I],rows[I[1]],cols[I[2]])
   end
-  return map(b -> ArrayBlock(b,a.touched), to_parray_of_arrays(array))
+  return map(b -> ArrayBlock(b,a.touched), permute_nesting(array))
 end
 
 function local_views(a::VectorBlock,rows)
@@ -407,7 +407,7 @@ function local_views(a::VectorBlock,rows)
   array = map(idx) do I
     local_views(a[I],rows[I])
   end
-  return map(b -> ArrayBlock(b,a.touched), to_parray_of_arrays(array))
+  return map(b -> ArrayBlock(b,a.touched), permute_nesting(array))
 end
 
 function local_views(a::ArrayBlockView,axes...)

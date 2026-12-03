@@ -75,13 +75,13 @@ local_views(a::PSparseMatrix) = partition(a)
 function local_views(a::BlockPRange)
   map(blocks(a)) do a
     local_views(a)
-  end |> to_parray_of_arrays
+  end |> permute_nesting
 end
 
 function local_views(a::BlockPArray)
   vals = map(blocks(a)) do a
     local_views(a)
-  end |> to_parray_of_arrays
+  end |> permute_nesting
   return map(mortar,vals)
 end
 
@@ -175,13 +175,13 @@ function local_views(a::PSparseMatrix,new_rows::PRange,new_cols::PRange)
 end
 
 function local_views(a::BlockPVector,new_rows::BlockPRange)
-  vals = map(local_views,blocks(a),blocks(new_rows)) |> to_parray_of_arrays
+  vals = map(local_views,blocks(a),blocks(new_rows)) |> permute_nesting
   return map(mortar,vals)
 end
 
 function local_views(a::BlockPMatrix,new_rows::BlockPRange,new_cols::BlockPRange)
   vals = map(CartesianIndices(blocksize(a))) do I
     local_views(blocks(a)[I],blocks(new_rows)[I[1]],blocks(new_cols)[I[2]])
-  end |> to_parray_of_arrays
+  end |> permute_nesting
   return map(mortar,vals)
 end

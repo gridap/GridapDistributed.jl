@@ -126,11 +126,11 @@ function test_redistribution(coarse_ranks, fine_ranks, model, redist_model, redi
   redist_dir_values = zero_dirichlet_values(redist_space)
 
   # Redistribute cell values, both ways
-  tmp_cell_dofs = copy(redist_cell_dofs)
+  tmp_cell_dofs = map(copy,redist_cell_dofs)
   redistribute_cell_dofs(cell_dofs,tmp_cell_dofs,redist_model,redist_glue)
   @test are_equal(redist_cell_dofs,tmp_cell_dofs)
 
-  tmp_cell_dofs = i_am_in(coarse_ranks) ? copy(cell_dofs) : nothing
+  tmp_cell_dofs = i_am_in(coarse_ranks) ? map(copy,cell_dofs) : nothing
   redistribute_cell_dofs(redist_cell_dofs,tmp_cell_dofs,model,redist_glue;reverse=true)
   if i_am_in(coarse_ranks)
     @test are_equal(cell_dofs,tmp_cell_dofs)

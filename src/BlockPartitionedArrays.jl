@@ -18,7 +18,7 @@ BlockArrays.blockaxes(a::BlockPRange) = (Block.(Base.OneTo(blocklength(a))),)
 BlockArrays.blocks(a::BlockPRange) = a.ranges
 
 function PartitionedArrays.partition(a::BlockPRange)
-  return map(partition,blocks(a)) |> to_parray_of_arrays
+  return map(partition,blocks(a)) |> permute_nesting
 end
 
 function Base.getindex(a::BlockPRange,inds::Block{1})
@@ -283,7 +283,7 @@ function PartitionedArrays.consistent!(a::BlockPArray)
 end
 
 function PartitionedArrays.partition(a::BlockPArray)
-  vals = map(partition,blocks(a)) |> to_parray_of_arrays
+  vals = map(partition,blocks(a)) |> permute_nesting
   return map(mortar,vals)
 end
 
@@ -293,7 +293,7 @@ function PartitionedArrays.centralize(a::BlockPArray)
 end
 
 function PartitionedArrays.local_values(a::BlockPArray)
-  vals = map(local_values,blocks(a)) |> to_parray_of_arrays
+  vals = map(local_values,blocks(a)) |> permute_nesting
   return map(mortar,vals)
 end
 
@@ -302,19 +302,19 @@ end
 # not defined for matrices).
 
 function PartitionedArrays.own_values(a::BlockPVector)
-  vals = map(own_values,blocks(a)) |> to_parray_of_arrays
+  vals = map(own_values,blocks(a)) |> permute_nesting
   return map(mortar,vals)
 end
 
 function PartitionedArrays.ghost_values(a::BlockPVector)
-  vals = map(ghost_values,blocks(a)) |> to_parray_of_arrays
+  vals = map(ghost_values,blocks(a)) |> permute_nesting
   return map(mortar,vals)
 end
 
 for f in (:own_own_values,:own_ghost_values,:ghost_own_values,:ghost_ghost_values)
   @eval begin
     function PartitionedArrays.$f(a::BlockPMatrix)
-      vals = map($f,blocks(a)) |> to_parray_of_arrays
+      vals = map($f,blocks(a)) |> permute_nesting
       return map(mortar,vals)
     end
   end

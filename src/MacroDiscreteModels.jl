@@ -90,7 +90,7 @@ are by default sorted by lid.
 function classify_interfaces(model::DistributedDiscreteModel{Dc};sort_faces=true) where Dc
   ranks = linear_indices(local_views(model))
   topo  = get_grid_topology(model)
-  d_to_fgids = map(Df -> partition(get_face_gids(model,Df)),0:Dc) |> to_parray_of_arrays
+  d_to_fgids = map(Df -> partition(get_face_gids(model,Df)),0:Dc) |> permute_nesting
   
   # Classify dfaces into interfaces: d_to_interface_to_d_to_dfaces
   d_to_interfaces = map(ranks,local_views(topo),d_to_fgids) do rank, topo, d_to_fgids
@@ -286,7 +286,7 @@ function generate_nbors_and_keys(
   end
 
   # B) Get minimum gid of faces in each interface
-  d_to_fgids = map(Df -> partition(get_face_gids(model,Df)),0:Dc-1) |> to_parray_of_arrays
+  d_to_fgids = map(Df -> partition(get_face_gids(model,Df)),0:Dc-1) |> permute_nesting
   offsets = [0,map(Df -> num_faces(model,Df),0:Dc-1)...]
   PartitionedArrays.length_to_ptrs!(offsets)
   keys = map(n_interfaces,d_to_interfaces,d_to_fgids) do n_interfaces, d_to_interfaces, d_to_fgids
@@ -326,7 +326,7 @@ The face labeling contains the following tags:
 function get_global_face_labeling(macro_model::MacroDiscreteModel{Dc}) where Dc
   model = macro_model.model
   ranks = linear_indices(local_views(model))
-  d_to_fgids = map(Df -> partition(get_face_gids(model,Df)),0:Dc) |> to_parray_of_arrays
+  d_to_fgids = map(Df -> partition(get_face_gids(model,Df)),0:Dc) |> permute_nesting
   d_to_interfaces = macro_model.d_to_interfaces
   interface_gids = partition(macro_model.interface_gids)
 
@@ -403,7 +403,7 @@ The face labeling contains the following tags:
 function get_local_face_labeling(macro_model::MacroDiscreteModel{Dc}) where Dc
   model = macro_model.model
   ranks = linear_indices(local_views(model))
-  d_to_fgids = map(Df -> partition(get_face_gids(model,Df)),0:Dc) |> to_parray_of_arrays
+  d_to_fgids = map(Df -> partition(get_face_gids(model,Df)),0:Dc) |> permute_nesting
   d_to_interfaces = macro_model.d_to_interfaces
 
   labels = map(ranks,d_to_fgids,d_to_interfaces) do rank, d_to_fgids, d_to_interfaces

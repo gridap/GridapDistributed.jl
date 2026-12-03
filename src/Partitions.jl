@@ -355,7 +355,7 @@ function generate_gids_by_color(
   # Find first gid per color
   color_to_fgid = map(1:ncolors) do c
     scan(+,map(Base.Fix2(getindex,c), color_to_noids); type=:exclusive, init=1)
-  end |> to_parray_of_arrays
+  end |> permute_nesting
 
   # Start exchanging dof owners
   cell_lids_to_owner = dof_wise_to_cell_wise!(
@@ -463,7 +463,7 @@ function split_gids_by_color(
   # I wish we could reduce arrays directly...
   color_to_fgid = map(1:ncolors) do c
     scan(+,map(Base.Fix2(getindex,c), color_to_noids); type=:exclusive, init=1)
-  end |> to_parray_of_arrays
+  end |> permute_nesting
 
   lid_to_cgid = map(partition(gids), lid_to_color, color_to_fgid) do ids, lid_to_color, color_to_fgid
     rank = part_id(ids)

@@ -448,7 +448,7 @@ function Geometry.CartesianDiscreteModel(pdesc::DistributedCartesianDescriptor)
     ranks = pdesc.ranks
     parts = pdesc.mesh_partition
     ghost = pdesc.ghost
-    cell_indices = _uniform_partition(ranks,parts,nc,ghost,isperiodic)
+    cell_indices = uniform_partition(ranks,parts,nc,ghost,isperiodic)
     gcids  = CartesianIndices(nc)
     models = map(cell_indices) do cell_indices
       cmin = gcids[first(cell_indices)]

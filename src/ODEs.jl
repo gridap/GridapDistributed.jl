@@ -94,7 +94,7 @@ function ODEs.allocate_space(space::DistributedMultiFieldFESpace)
   end
   field_fe_space = map(ODEs.allocate_space,space.field_fe_space)
   style = MultiFieldStyle(space)
-  spaces = to_parray_of_arrays(map(local_views,field_fe_space))
+  spaces = permute_nesting(map(local_views,field_fe_space))
   part_fe_spaces = map(s -> MultiFieldFESpace(s;style),spaces)
   gids   = get_free_dof_ids(space)
   vector_type = get_vector_type(space)
@@ -107,7 +107,7 @@ function ODEs.time_derivative(space::DistributedMultiFieldFESpace)
   end
   field_fe_space = map(ODEs.time_derivative,space.field_fe_space)
   style = MultiFieldStyle(space)
-  spaces = to_parray_of_arrays(map(local_views,field_fe_space))
+  spaces = permute_nesting(map(local_views,field_fe_space))
   part_fe_spaces = map(s -> MultiFieldFESpace(s;style),spaces)
   gids   = get_free_dof_ids(space)
   vector_type = get_vector_type(space)
@@ -122,7 +122,7 @@ for T in [:Real,:Nothing]
       end
       field_fe_space = map(s->Arrays.evaluate(s,t),space.field_fe_space)
       style = MultiFieldStyle(space)
-      spaces = to_parray_of_arrays(map(local_views,field_fe_space))
+      spaces = permute_nesting(map(local_views,field_fe_space))
       part_fe_spaces = map(s -> MultiFieldFESpace(s;style),spaces)
       gids = get_free_dof_ids(space)
       vector_type = get_vector_type(space)
@@ -142,7 +142,7 @@ function ODEs.TransientCellField(f::DistributedMultiFieldCellField,derivatives::
     df_i = Tuple(map(df -> df[i],derivatives))
     ODEs.TransientCellField(f_i,df_i)
   end
-  fields = to_parray_of_arrays(map(local_views,field_fe_fun))
+  fields = permute_nesting(map(local_views,field_fe_fun))
   part_fe_fun = map(ODEs.TransientMultiFieldCellField,fields)
   DistributedMultiFieldCellField(field_fe_fun,part_fe_fun,f.metadata)
 end
@@ -157,7 +157,7 @@ end
 
 function ODEs.time_derivative(f::DistributedTransientMultiFieldCellField)
   field_fe_fun = map(ODEs.time_derivative,f.field_fe_fun)
-  fields = to_parray_of_arrays(map(local_views,field_fe_fun))
+  fields = permute_nesting(map(local_views,field_fe_fun))
   part_fe_fun = map(ODEs.TransientMultiFieldCellField,fields)
   DistributedMultiFieldCellField(field_fe_fun,part_fe_fun)
 end

@@ -17,7 +17,7 @@ using Gridap.ODEs
 using MPI
 using PartitionedArrays
 const PArrays = PartitionedArrays
-using PartitionedArrays: getany
+using PartitionedArrays: getany, permute_nesting
 
 using SparseArrays
 using SparseMatricesCSR: SparseMatrixCSR
@@ -26,7 +26,6 @@ using FillArrays
 using BlockArrays
 using LinearAlgebra
 using ForwardDiff
-using CircularArrays
 
 import Gridap.TensorValues: inner, outer, double_contraction, symmetric_part
 import LinearAlgebra: det, tr, cross, dot, ⋅, diag
