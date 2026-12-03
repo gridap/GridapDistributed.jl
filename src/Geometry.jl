@@ -223,7 +223,7 @@ function Geometry.FaceLabeling(topo::DistributedGridTopology)
   D = num_cell_dims(topo)
   labels = map(local_views(topo)) do topo
     d_to_ndfaces = [ num_faces(topo,d) for d in 0:D ]
-    labels = FaceLabeling(d_to_ndfaces)
+    local labels = FaceLabeling(d_to_ndfaces)
     for d in 0:D
       get_face_entity(labels,d) .= 1 # Interior as default
     end
@@ -494,7 +494,7 @@ function _cartesian_model_with_periodic_bcs(pdesc::DistributedCartesianDescripto
   #    that are periodic and NOT partitioned.
   ranges = map(ranks) do rank
     p = Tuple(CartesianIndices(parts)[rank])
-    ranges = map(PartitionedArrays.local_range,p,parts,desc.partition,ghost,global_isperiodic)
+    local ranges = map(PartitionedArrays.local_range,p,parts,desc.partition,ghost,global_isperiodic)
     return map((r,isp,g,np) -> (isp && g && (np != 1)) ? r .+ 1 : r, ranges,global_isperiodic,ghost,parts)
   end
   cgids  = CartesianIndices(_partition)
@@ -591,8 +591,8 @@ function Geometry.DiscreteModel(
         end
       end
     end
-    lcell_to_cell = findall(cell_to_mask)
-    lcell_to_part = collect(Int32,view(cell_to_part,lcell_to_cell))
+    local lcell_to_cell = findall(cell_to_mask)
+    local lcell_to_part = collect(Int32,view(cell_to_part,lcell_to_cell))
     lcell_to_cell, lcell_to_part
   end |> tuple_of_arrays
 
@@ -973,7 +973,7 @@ function add_ghost_cells(
 
   # Otherwise: Add ghost cells to triangulation
   mface_intrian = map(local_views(dmodel),tface_to_mface) do model, tface_to_mface
-    mface_intrian = fill(false,num_faces(model,Dt))
+    local mface_intrian = fill(false,num_faces(model,Dt))
     mface_intrian[tface_to_mface] .= true
     mface_intrian
   end

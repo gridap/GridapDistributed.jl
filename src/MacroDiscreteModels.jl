@@ -145,7 +145,7 @@ function classify_interfaces(model::DistributedDiscreteModel{Dc};sort_faces=true
     map(PartitionedArrays.rewind_ptrs!,ptrs)
 
     interfaces = reverse(map(JaggedArray,data,ptrs))
-    d_to_interfaces = JaggedArray(interfaces,d_to_num_interfaces)
+    local d_to_interfaces = JaggedArray(interfaces,d_to_num_interfaces)
     return d_to_interfaces
   end
 
@@ -268,7 +268,7 @@ function generate_nbors_and_keys(
     # For each interface, we consider any face and take the minimum rank of the neighboring processors. 
     # All faces should have the same neighboring processors.
     i = 1
-    nbors = Vector{Int64}(undef,n_interfaces)
+    local nbors = Vector{Int64}(undef,n_interfaces)
     for (d,interfaces) in enumerate(d_to_interfaces)
       Df = d-1
       if Df ∈ dimensions
@@ -291,7 +291,7 @@ function generate_nbors_and_keys(
   PartitionedArrays.length_to_ptrs!(offsets)
   keys = map(n_interfaces,d_to_interfaces,d_to_fgids) do n_interfaces, d_to_interfaces, d_to_fgids
     i = 1
-    keys = Vector{Int64}(undef,n_interfaces)
+    local keys = Vector{Int64}(undef,n_interfaces)
     for (d,interfaces) in enumerate(d_to_interfaces)
       Df = d-1
       if Df ∈ dimensions

@@ -117,7 +117,7 @@ function generate_gids(
 
   # Find and count number owned dofs
   ldof_to_owner, nodofs = map(partition(cell_range),cell_to_ldofs,nldofs) do indices,cell_to_ldofs,nldofs
-    ldof_to_owner = fill(Int32(0),nldofs)
+    local ldof_to_owner = fill(Int32(0),nldofs)
     cache = array_cache(cell_to_ldofs)
     for (cell, owner) in enumerate(local_to_owner(indices))
       ldofs = getindex!(cache,cell_to_ldofs,cell)
@@ -128,7 +128,7 @@ function generate_gids(
         end
       end
     end
-    nodofs = count(isequal(part_id(indices)),ldof_to_owner)
+    local nodofs = count(isequal(part_id(indices)),ldof_to_owner)
     ldof_to_owner, nodofs
   end |> tuple_of_arrays
 
@@ -147,7 +147,7 @@ function generate_gids(
   # Fill owned gids
   ldof_to_gdof = map(ranks,first_gdof,ldof_to_owner) do rank,first_gdof,ldof_to_owner
     offset = first_gdof-1
-    ldof_to_gdof = zeros(Int,length(ldof_to_owner))
+    local ldof_to_gdof = zeros(Int,length(ldof_to_owner))
     odof = 0
     for (ldof,owner) in enumerate(ldof_to_owner)
       if owner == rank
@@ -215,8 +215,8 @@ function generate_posneg_gids(
   lpos_to_owner, lneg_to_owner, nopos, noneg = map(
     partition(cell_range),cell_to_lposneg,nlpos,nlneg
   ) do indices,cell_to_lposneg,nlpos,nlneg
-    lpos_to_owner = fill(zero(Int32),nlpos)
-    lneg_to_owner = fill(zero(Int32),nlneg)
+    local lpos_to_owner = fill(zero(Int32),nlpos)
+    local lneg_to_owner = fill(zero(Int32),nlneg)
     cache = array_cache(cell_to_lposneg)
     for (cell, owner) in enumerate(local_to_owner(indices))
       lids = getindex!(cache,cell_to_lposneg,cell)
@@ -229,8 +229,8 @@ function generate_posneg_gids(
       end
     end
     rank = part_id(indices)
-    nopos = count(isequal(rank),lpos_to_owner)
-    noneg = count(isequal(rank),lneg_to_owner)
+    local nopos = count(isequal(rank),lpos_to_owner)
+    local noneg = count(isequal(rank),lneg_to_owner)
     return lpos_to_owner, lneg_to_owner, nopos, noneg
   end |> tuple_of_arrays
 
@@ -250,7 +250,7 @@ function generate_posneg_gids(
   # Fill owned gids
   lpos_to_gpos = map(ranks,first_gpos,lpos_to_owner) do rank,first_gpos,lpos_to_owner
     offset = first_gpos-1
-    lpos_to_gpos = zeros(Int,length(lpos_to_owner))
+    local lpos_to_gpos = zeros(Int,length(lpos_to_owner))
     opos = 0
     for (lpos,owner) in enumerate(lpos_to_owner)
       if owner == rank
@@ -263,7 +263,7 @@ function generate_posneg_gids(
 
   lneg_to_gneg = map(ranks,first_gneg,lneg_to_owner) do rank,first_gneg,lneg_to_owner
     offset = first_gneg-1
-    lneg_to_gneg = zeros(Int,length(lneg_to_owner))
+    local lneg_to_gneg = zeros(Int,length(lneg_to_owner))
     oneg = 0
     for (lneg,owner) in enumerate(lneg_to_owner)
       if owner == rank
@@ -333,7 +333,7 @@ function generate_gids_by_color(
   lid_to_owner, color_to_noids = map(
     partition(cell_range),cell_to_lids,lid_to_color
   ) do indices, cell_to_lids, lid_to_color
-    lid_to_owner = fill(zero(Int32),length(lid_to_color))
+    local lid_to_owner = fill(zero(Int32),length(lid_to_color))
     cache = array_cache(cell_to_lids)
     for (cell, owner) in enumerate(local_to_owner(indices))
       lids = getindex!(cache,cell_to_lids,cell)
@@ -344,7 +344,7 @@ function generate_gids_by_color(
     end
 
     rank = part_id(indices)
-    color_to_noids = zeros(Int,ncolors)
+    local color_to_noids = zeros(Int,ncolors)
     for (owner, color) in zip(lid_to_owner,lid_to_color)
       color_to_noids[color] += isequal(owner,rank)
     end
@@ -371,8 +371,8 @@ function generate_gids_by_color(
     # Count number of dofs per color
     rank = part_id(indices)
     color_to_nldofs = zeros(Int,ncolors)
-    lid_to_clid = zeros(Int32,length(lid_to_color))
-    lid_to_gid = zeros(Int,length(lid_to_color))
+    local lid_to_clid = zeros(Int32,length(lid_to_color))
+    local lid_to_gid = zeros(Int,length(lid_to_color))
     for (lid, (color, owner)) in enumerate(zip(lid_to_color,lid_to_owner))
       color_to_nldofs[color] += 1
       lid_to_clid[lid] = color_to_nldofs[color]
@@ -383,7 +383,7 @@ function generate_gids_by_color(
     end
 
     # Find clid to lid mapping
-    color_to_clid_to_lid = [fill(zero(Int32),n) for n in color_to_nldofs]
+    local color_to_clid_to_lid = [fill(zero(Int32),n) for n in color_to_nldofs]
     for (lid, (color, clid)) in enumerate(zip(lid_to_color,lid_to_clid))
       color_to_clid_to_lid[color][clid] = lid
     end
@@ -451,8 +451,8 @@ function split_gids_by_color(
   color_to_nlids, color_to_noids = map(partition(gids), lid_to_color) do ids, lid_to_color
     rank = part_id(ids)
     lid_to_owner = local_to_owner(ids)
-    color_to_nlids = zeros(Int,ncolors)
-    color_to_noids = zeros(Int,ncolors)
+    local color_to_nlids = zeros(Int,ncolors)
+    local color_to_noids = zeros(Int,ncolors)
     for (owner,color) in zip(lid_to_owner,lid_to_color)
       color_to_nlids[color] += 1
       color_to_noids[color] += isequal(owner,rank)
@@ -467,7 +467,7 @@ function split_gids_by_color(
 
   lid_to_cgid = map(partition(gids), lid_to_color, color_to_fgid) do ids, lid_to_color, color_to_fgid
     rank = part_id(ids)
-    lid_to_cgid = zeros(Int,length(lid_to_color))
+    local lid_to_cgid = zeros(Int,length(lid_to_color))
     color_to_offset = zeros(Int,ncolors)
     for (lid,(owner,color)) in enumerate(zip(local_to_owner(ids),lid_to_color))
       if isequal(owner,rank)
@@ -517,7 +517,7 @@ function restrict_gids(gids::PRange, new_to_old_lid::AbstractArray)
   first_gid = scan(+,n_own,type=:exclusive,init=one(eltype(n_own)))
 
   old_lid_to_new_gid = map(first_gid,new_to_old_lid,partition(gids)) do first_gid, n2o_lid, ids
-    old_lid_to_new_gid = zeros(Int,local_length(ids))
+    local old_lid_to_new_gid = zeros(Int,local_length(ids))
     old_lid_to_owner = local_to_owner(ids)
     rank = part_id(ids)
     gid = first_gid

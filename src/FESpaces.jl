@@ -490,8 +490,8 @@ function FESpaces.ZeroMeanFESpace(space::DistributedSingleFieldFESpace,dΩ::Dist
 
   # Setup volume integration
   _vol, dvol = map(local_views(space),local_views(dΩ)) do lspace, dΩ
-    dvol = assemble_vector(v -> ∫(v)dΩ, lspace)
-    vol  = sum(dvol)
+    local dvol = assemble_vector(v -> ∫(v)dΩ, lspace)
+    local vol  = sum(dvol)
     return vol, dvol
   end |> tuple_of_arrays
   vol = reduce(+,_vol,init=zero(eltype(_vol)))
@@ -557,7 +557,7 @@ function _compute_new_distributed_fixedval(
   c_i = map(local_views(f),partition(fv),dv,dvol) do space,fv,dv,dvol
     if isa(FESpaces.ConstantApproach(space),FESpaces.FixConstant)
       lid_to_fix = space.dof_to_fix
-      c = FESpaces._compute_new_fixedval(fv,dv,dvol,vol,lid_to_fix)
+      local c = FESpaces._compute_new_fixedval(fv,dv,dvol,vol,lid_to_fix)
     else
       c = - dot(fv,dvol)/vol
     end

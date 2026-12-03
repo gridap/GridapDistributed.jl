@@ -418,8 +418,8 @@ function Arrays.evaluate!(cache,I::DistributedInterpolable{Tx,Ty},x::AbstractVec
   # Evaluate in local portions of the domain. Only keep points inside the domain.
   nx = length(x)
   my_ids, my_vals = map(local_views(I),local_views(cache)) do I, cache
-    ids  = Vector{Int}(undef,nx)
-    vals = Vector{Ty}(undef,nx)
+    local ids  = Vector{Int}(undef,nx)
+    local vals = Vector{Ty}(undef,nx)
     k = 1
     yi = zero(Ty)
     for (i,xi) in enumerate(x)

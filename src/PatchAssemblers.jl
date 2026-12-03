@@ -28,13 +28,13 @@ function Geometry.PatchTopology(
   topo = get_grid_topology(model)
   face_gids = get_face_gids(model,Df)
   patch_cells, metadata = map(local_views(topo),local_views(labels),partition(face_gids)) do topo, labels, indices
-    patch_cells = get_faces(topo,Df,Dc)
+    local patch_cells = get_faces(topo,Df,Dc)
     patch_roots = own_to_local(indices)
     if !isnothing(tags)
       mask = Geometry.get_face_mask(labels,tags,Df)
       patch_roots = filter(p -> mask[p], patch_roots)
     end
-    metadata = Geometry.StarPatchMetadata(Int8(Df),patch_roots)
+    local metadata = Geometry.StarPatchMetadata(Int8(Df),patch_roots)
     return patch_cells[patch_roots], metadata
   end |> tuple_of_arrays
   return Geometry.PatchTopology(topo,patch_cells,metadata)
@@ -133,9 +133,9 @@ function Arrays.evaluate!(
   mf_fields = map(evaluate,local_views(k),local_views(v))
   if eltype(mf_fields) <: MultiField.MultiFieldCellField
     sf_fields = map(1:n_fields) do field 
-      sf_fields = map(f -> f[field], mf_fields)
-      trians = map(get_triangulation,sf_fields)
-      trian = DistributedTriangulation(trians,k.model)
+      local sf_fields = map(f -> f[field], mf_fields)
+      local trians = map(get_triangulation,sf_fields)
+      local trian = DistributedTriangulation(trians,k.model)
       DistributedCellField(sf_fields,trian)
     end
     return DistributedMultiFieldCellField(sf_fields, mf_fields)

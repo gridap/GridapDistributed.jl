@@ -241,9 +241,9 @@ function PArrays.psparse_consistent_impl(
     end
     PArrays.length_to_ptrs!(ptrs)
     ndata = ptrs[end]-1
-    I_snd = JaggedArray(zeros(Int,ndata),ptrs)
-    J_snd = JaggedArray(zeros(Int,ndata),ptrs)
-    V_snd = JaggedArray(zeros(eltype(A),ndata),ptrs)
+    local I_snd = JaggedArray(zeros(Int,ndata),ptrs)
+    local J_snd = JaggedArray(zeros(Int,ndata),ptrs)
+    local V_snd = JaggedArray(zeros(eltype(A),ndata),ptrs)
     k_snd = JaggedArray(zeros(Int32,ndata),ptrs)
     for (k,(i,j,v)) in enumerate(nziterator(A))
       o = local_to_own_row[i]
@@ -284,9 +284,9 @@ function PArrays.psparse_consistent_impl(
     values, K = sparse_matrix(typeof(A),I,J,V,m,n;reuse=true)
     K_own = K[1:nnz(A)]
     K_rcv = K[(nnz(A)+1):end]
-    parts_snd = cache_snd.parts_snd
+    local parts_snd = cache_snd.parts_snd
     k_snd = cache_snd.k_snd
-    V_snd = cache_snd.V_snd
+    local V_snd = cache_snd.V_snd
     cache = (;parts_snd,parts_rcv,k_snd,V_snd,V_rcv,K_own,K_rcv)
     values, cache
   end

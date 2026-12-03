@@ -474,7 +474,7 @@ function redistribute_array_by_cells(
   )
   if !isnothing(new_cell_to_new_lid) && !isnothing(new_cell_to_old_data)
     new_lid_to_old_data = map(new_cell_to_new_lid, new_cell_to_old_data) do new_cell_to_new_lid, new_cell_to_old_data
-      new_lid_to_old_data = zeros(T, maximum(new_cell_to_new_lid.data;init=0))
+      local new_lid_to_old_data = zeros(T, maximum(new_cell_to_new_lid.data;init=0))
       for (new_lid, old_data) in zip(new_cell_to_new_lid.data, new_cell_to_old_data.data)
         if new_lid > 0 # Avoid Dirichlet dofs
           new_lid_to_old_data[new_lid] = old_data

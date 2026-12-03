@@ -236,8 +236,8 @@ end
 function Algebra.nz_counter(builder::PVectorBuilder{VT},axs::NTuple{1,<:PRange}) where VT
   rows, = axs
   counters = map(partition(rows)) do rows
-    axs = (Base.OneTo(local_length(rows)),)
-    nz_counter(ArrayBuilder(VT),axs)
+    laxs = (Base.OneTo(local_length(rows)),)
+    nz_counter(ArrayBuilder(VT),laxs)
   end
   DistributedCounter(counters,(rows,),builder.strategy)
 end

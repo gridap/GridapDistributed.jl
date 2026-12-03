@@ -35,7 +35,7 @@ function Visualization.visualization_data(
   cell_gids = get_cell_gids(model)
   vd = map(local_views(model),partition(cell_gids),labels.labels) do model,gids,labels
     part = part_id(gids)
-    vd = visualization_data(model,filebase;labels=labels)
+    local vd = visualization_data(model,filebase;labels=labels)
     vd_cells = vd[end]
     push!(vd_cells.celldata, "gid" => local_to_global(gids))
     push!(vd_cells.celldata, "part" => local_to_owner(gids))
@@ -72,7 +72,7 @@ function Visualization.visualization_data(
       @unreachable "piece is a reserved cell data name"
     end
     _celldata["piece"] = fill(part,num_cells(trian))
-    vd = visualization_data(
+    local vd = visualization_data(
       trian,filebase;
       order=order,nsubcells=nsubcells,
       celldata=_celldata,cellfields=cellfields)

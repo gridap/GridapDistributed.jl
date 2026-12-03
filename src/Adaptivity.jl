@@ -303,6 +303,10 @@ function get_cartesian_redistribute_glue(
   old2new,new2old,parts_rcv,parts_snd,lids_rcv,lids_snd = map(
     new_ranks,new_models,old_models,new_ids,old_ids) do r, new_model, old_model, new_ids, old_ids
 
+    # Assigned in both branches and captured by closures below, so they are boxed:
+    # typed, so that reading them is type-stable.
+    local old2new::Vector{Int32}, new2old::Vector{Int32}
+    local ids_rcv::Vector{Int}, ids_snd::Vector{Int}
     if !isnothing(old_ids)
       # If I'm in the old subprocessor,
       #   - I send all owned old cells that I don't own in the new model.
@@ -331,8 +335,8 @@ function get_cartesian_redistribute_glue(
       # If I'm not in the old subprocessor, 
       #   - I don't send anything. 
       #   - I receive all my owned cells in the new model.
-      old2new = Int[]
-      new2old = fill(zero(Int),num_cells(new_model))
+      old2new = Int32[]
+      new2old = fill(zero(Int32),num_cells(new_model))
       ids_rcv = collect(Int,own_to_local(new_ids))
       ids_snd = Int[]
     end
@@ -344,8 +348,8 @@ function get_cartesian_redistribute_glue(
     to_global!(ids_rcv,new_ids)
     ids_rcv_to_part = get_cartesian_owners(ids_rcv,old_parts,ncells)
     to_local!(ids_rcv,new_ids)
-    parts_rcv = unique(ids_rcv_to_part)
-    lids_rcv = map(parts_rcv) do nbor
+    local parts_rcv = unique(ids_rcv_to_part)
+    local lids_rcv = map(parts_rcv) do nbor
       ids_rcv[findall(x -> x == nbor, ids_rcv_to_part)]
     end
     lids_rcv = convert(Vector{Vector{Int}}, lids_rcv)
@@ -355,8 +359,8 @@ function get_cartesian_redistribute_glue(
       to_global!(ids_snd,old_ids)
       ids_snd_to_part = get_cartesian_owners(ids_snd,new_parts,ncells)
       to_local!(ids_snd,old_ids)
-      parts_snd = unique(ids_snd_to_part)
-      lids_snd = map(parts_snd) do nbor
+      local parts_snd = unique(ids_snd_to_part)
+      local lids_snd = map(parts_snd) do nbor
         ids_snd[findall(x -> x == nbor, ids_snd_to_part)]
       end
       lids_snd = convert(Vector{Vector{Int}}, lids_snd)
@@ -413,7 +417,7 @@ function get_redistributed_face_labeling(
         old_cell2face = Geometry.get_faces(old_topo,Dc,Df)
         old_face2entity = old_labels.d_to_dface_to_entity[Df+1]
 
-        old_cell_to_face_entity = Table(
+        local old_cell_to_face_entity = Table(
           collect(Int32,lazy_map(Reindex(old_face2entity),old_cell2face.data)), # Avoid if possible
           old_cell2face.ptrs
         )
@@ -422,7 +426,7 @@ function get_redistributed_face_labeling(
       end
 
       new_topo = get_grid_topology(new_model)
-      new_cell_to_face_ids = Geometry.get_faces(new_topo,Dc,Df)
+      local new_cell_to_face_ids = Geometry.get_faces(new_topo,Dc,Df)
 
       return old_cell_to_face_entity, new_cell_to_face_ids
     end |> tuple_of_arrays
@@ -437,7 +441,7 @@ function get_redistributed_face_labeling(
       new_topo = get_grid_topology(new_model)
       new_cell2face = Geometry.get_faces(new_topo,Dc,Df)
       
-      new_face2entity = zeros(eltype(new_cell2face.data),Geometry.num_faces(new_topo,Df))
+      local new_face2entity = zeros(eltype(new_cell2face.data),Geometry.num_faces(new_topo,Df))
       for cell in 1:length(new_cell2face.ptrs)-1
         for pos in new_cell2face.ptrs[cell]:new_cell2face.ptrs[cell+1]-1
           face = new_cell2face.data[pos]
@@ -458,7 +462,7 @@ function get_redistributed_face_labeling(
   # We have to convert them to isbits types, then convert them back.
   name_data, name_ptrs, entities_data, entities_ptrs = map(old_models) do old_model
     if !isnothing(old_model)
-      new_labels = get_face_labeling(old_model)
+      local new_labels = get_face_labeling(old_model)
       names = JaggedArray(map(collect,new_labels.tag_to_name))
       entities = JaggedArray(new_labels.tag_to_entities)
       return names.data, names.ptrs, entities.data, entities.ptrs
@@ -561,8 +565,8 @@ function refine_local_models(
       end
     end
 
-    f_own_or_ghost_ids = findall(f_own_or_ghost_mask)
-    f_own_ids = findall(i -> f_own_mask[i],f_own_or_ghost_ids) # ModelPortion numeration
+    local f_own_or_ghost_ids = findall(f_own_or_ghost_mask)
+    local f_own_ids = findall(i -> f_own_mask[i],f_own_or_ghost_ids) # ModelPortion numeration
 
     return f_own_or_ghost_ids, f_own_ids
   end |> tuple_of_arrays
@@ -706,8 +710,8 @@ function refine_cell_gids(
 
     n_own   = length(own_lids)
     n_ghost = length(ghost_lids.data)
-    local2global = fill(0,n_own+n_ghost)
-    local2owner = fill(0,n_own+n_ghost)
+    local local2global = fill(0,n_own+n_ghost)
+    local local2owner = fill(0,n_own+n_ghost)
   
     # Own cells
     for (oid,lid) in enumerate(own_lids)
@@ -801,7 +805,7 @@ function Adaptivity.coarsen(fmodel::DistributedDiscreteModel, ptopo::Distributed
   first_cgid = scan(+,n_own_ccells,type=:exclusive,init=1)
   fcell_to_cgid = map(local_views(ptopo), fcell_gids, first_cgid) do ptopo, fcell_gids, first_cgid
     patch_cells = Geometry.get_patch_cells(ptopo)
-    fcell_to_cgid = zeros(Int, local_length(fcell_gids))
+    local fcell_to_cgid = zeros(Int, local_length(fcell_gids))
     Arrays.flatten_partition!(fcell_to_cgid,patch_cells)
     fcell_to_cgid .+= first_cgid - 1
     return fcell_to_cgid
@@ -824,7 +828,7 @@ function Adaptivity.coarsen(fmodel::DistributedDiscreteModel, ptopo::Distributed
     cgids = OwnAndGhostIndices(own_cgids, ghost_cgids)
 
     cgid_to_clid = global_to_local(cgids)
-    fcell_to_ccell = zeros(Int32, local_length(fids))
+    local fcell_to_ccell = zeros(Int32, local_length(fids))
     for (flid, cgid) in enumerate(fcell_to_cgid)
       fcell_to_ccell[flid] = cgid_to_clid[cgid]
     end
@@ -877,7 +881,7 @@ function Adaptivity.coarsen(fmodel::DistributedDiscreteModel, ptopo::Distributed
       n_lid += (clid == n_lid + 1) # Increment if it's new
       conn.data[k] = clid # Renumber the connectivity
     end
-    fnode_to_cnode = zeros(Int32, local_length(fnids))
+    local fnode_to_cnode = zeros(Int32, local_length(fnids))
     for (flid, fgid) in enumerate(local_to_global(fnids))
       fnode_to_cnode[flid] = get!(fgid_to_clid,fgid,0)
     end
@@ -891,7 +895,7 @@ function Adaptivity.coarsen(fmodel::DistributedDiscreteModel, ptopo::Distributed
   cnode_coords = map(local_views(fmodel), cnode_gids, fnode_to_cnode) do fmodel, cngids, fnode_to_cnode
     @check issubset(own_to_local(cngids), fnode_to_cnode)
     fnode_coords = Geometry.get_vertex_coordinates(get_grid_topology(fmodel))
-    cnode_coords = Vector{eltype(fnode_coords)}(undef, local_length(cngids))
+    local cnode_coords = Vector{eltype(fnode_coords)}(undef, local_length(cngids))
     for (flid, clid) in enumerate(fnode_to_cnode)
       if clid > 0
         cnode_coords[clid] = fnode_coords[flid] # Fill owned info
@@ -907,7 +911,7 @@ function Adaptivity.coarsen(fmodel::DistributedDiscreteModel, ptopo::Distributed
   # TODO: The creation of 3D polyhedra requires a bit more information! This is the only thing missing for 3D.
   @notimplementedif Dc != 2 "Coarsening is only implemented for 2D polytopal meshes"
   polys = map(ccell_gids, connectivity, own_polys, cnode_coords) do ccids, conn, own_polys, cnode_coords
-    polys = Vector{eltype(own_polys)}(undef, local_length(ccids))
+    local polys = Vector{eltype(own_polys)}(undef, local_length(ccids))
     for (lid, oid) in enumerate(local_to_own(ccids))
       if oid > 0
         polys[lid] = own_polys[oid] # Owned polytope
