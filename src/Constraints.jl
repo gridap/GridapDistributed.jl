@@ -147,6 +147,12 @@ function generate_distributed_constraints(
       n_DOFs, n_DOFs, _sDOF_to_DOF, _sDOF_to_DOFs, _sDOF_to_coeffs;
       keys = local_to_global(sDOF_ids)[closeable_sDOF_indices]
     )
+    # close_slave_constraint_tables returns its input tables when there are no chains,
+    # and new tables with other eltypes (e.g. Int data) otherwise. Whether a part has
+    # chains is local, so we convert back to the input types: these tables are later
+    # exchanged as JaggedArrays, which requires the same eltype on every part
+    closed_sDOF_to_DOFs   = _convert_table(_sDOF_to_DOFs, closed_sDOF_to_DOFs)
+    closed_sDOF_to_coeffs = _convert_table(_sDOF_to_coeffs, closed_sDOF_to_coeffs)
 
     # 2. Compute full permutation: [DAG-permuted closeable entries | non-closeable entries]
     DOF_to_sDOF = find_inverse_index_map(sDOF_to_DOF, n_DOFs)
@@ -686,7 +692,7 @@ function reindex_constraints!(
       end
     end
 
-    # Reindex sDOF_to_DOFs.data in-place: local DOF indices → signed local mDOF indices
+    # Reindex sDOF_to_DOFs.data in-place: local DOF indices → signed local mdof indices
     data = sDOF_to_DOFs.data
     for k in eachindex(data)
       DOF = data[k]
@@ -761,6 +767,11 @@ function concatenate_constraint_gids(
     LocalIndices(offsets[end], part_id(s_ids), lid_to_gid, lid_to_owner)
   end
   return PRange(DOF_gids_indices), offsets
+end
+
+# Returns `table` with the data and ptrs eltypes of `ref`
+function _convert_table(ref::Table{T,Vd,Vp}, table::Table) where {T,Vd,Vp}
+  Table(convert(Vd, table.data), convert(Vp, table.ptrs))
 end
 
 function reindex_table(table::Table, p::AbstractVector)
