@@ -67,8 +67,25 @@ _sDOF_to_dof_parts, sDOF_to_mdofs_parts, sDOF_to_coeffs_parts = map(
   sdofs, Table(mdata, ptrs), Table(cdata, ptrs)
 end |> tuple_of_arrays
 
+# Offsets of S1, S2, S3. Like the rows, they are only given on the owner.
+owned_offsets = Dict((0.25, 0.5) => 2.0, (0.75, 0.0) => 0.0, (0.75, 0.5) => -1.0)
+sDOF_to_offsets_parts = map(spaces, dof_ids, _sDOF_to_dof_parts) do sp, ids, sdofs
+  l2own = local_to_own(ids)
+  map(sdofs) do ld
+    c = get_node_coordinates(get_triangulation(sp))[ld]
+    iszero(l2own[ld]) ? 0.0 : owned_offsets[(c[1], c[2])]
+  end
+end
+
+# The tables are modified in place, so the affine case gets its own copy
+sDOF_gids_a, _, _, _, sDOF_to_dof_a, sDOF_to_mdofs_a, sDOF_to_coeffs_a, sDOF_to_offsets_a =
+  GridapDistributed.generate_distributed_constraints(
+    cell_gids, spaces,
+    _sDOF_to_dof_parts, map(copy, sDOF_to_mdofs_parts), map(copy, sDOF_to_coeffs_parts), sDOF_to_offsets_parts
+  )
+
 sDOF_gids, new_mfdof_gids, new_mddof_gids,
-mDOF_to_dof, sDOF_to_dof, sDOF_to_mdofs, sDOF_to_coeffs =
+mDOF_to_dof, sDOF_to_dof, sDOF_to_mdofs, sDOF_to_coeffs, sDOF_to_offsets =
   GridapDistributed.generate_distributed_constraints(
     cell_gids, spaces,
     _sDOF_to_dof_parts, sDOF_to_mdofs_parts, sDOF_to_coeffs_parts
@@ -86,6 +103,25 @@ function slave_data(sp, sdof_vec, smdofs, scoeffs, mdof_to_dof, sx, sy)
   coeffs = scoeffs.data[scoeffs.ptrs[idx]:scoeffs.ptrs[idx+1]-1]
   mdofs  = [m > 0 ? Int(mdof_to_dof[m]) : error("unexpected mddof") for m in mrow]
   return sort!(collect(zip(mdofs, coeffs)))
+end
+
+@testset "generate_distributed_constraints, offsets" begin
+  # Without offsets on input, they come back as zeros
+  map(o -> (@test all(iszero, o)), sDOF_to_offsets)
+
+  # With offsets: every part that has the slave (owner or ghost) gets the owner's offset,
+  # and the rows are the same as in the homogeneous case.
+  map(spaces, sDOF_to_dof_a, sDOF_to_offsets_a) do sp, sdofs, offsets
+    @test length(offsets) == length(sdofs)
+    for (ld, g) in zip(sdofs, offsets)
+      c = get_node_coordinates(get_triangulation(sp))[ld]
+      @test g == owned_offsets[(c[1], c[2])]
+    end
+  end
+  map(sDOF_to_mdofs, sDOF_to_mdofs_a, sDOF_to_coeffs, sDOF_to_coeffs_a) do m, ma, c, ca
+    @test m == ma
+    @test c == ca
+  end
 end
 
 @testset "generate_distributed_constraints" begin
