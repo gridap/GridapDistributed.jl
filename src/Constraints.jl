@@ -60,8 +60,8 @@ function generate_distributed_constraints(
     sDOF_gids, mfdof_gids, mddof_gids,
     sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF
   )
-  new_DOFs = consistent_constraints!(
-    sDOF_gids, DOF_gids, sDOF_to_DOFs, sDOF_to_coeffs
+  new_DOFs, sDOF_to_DOFs, sDOF_to_coeffs = close_distributed_constraints(
+    sDOF_gids, mfdof_gids, mddof_gids, DOF_gids, sDOF_to_DOFs, sDOF_to_coeffs
   )
 
   new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof = reindex_constraints!(
@@ -125,36 +125,14 @@ function generate_distributed_constraints(
     return sDOF_to_DOFs, sDOF_to_coeffs
   end |> tuple_of_arrays
 
-  # Make constraints consistent
+  # Close the constraints and make them consistent
   DOF_gids, offsets = concatenate_constraint_gids(
     sDOF_gids, mfdof_gids, mddof_gids,
     sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF
   )
-  new_DOFs = consistent_constraints!(
-    sDOF_gids, DOF_gids, sDOF_to_DOFs, sDOF_to_coeffs
+  new_DOFs, sDOF_to_DOFs, sDOF_to_coeffs = close_distributed_constraints(
+    sDOF_gids, mfdof_gids, mddof_gids, DOF_gids, sDOF_to_DOFs, sDOF_to_coeffs
   )
-
-  # Close fully consistent constraint tables
-  sDOF_indices, sDOF_to_DOF, sDOF_to_DOFs, sDOF_to_coeffs = map(
-    spaces, new_DOFs, sDOF_to_DOF, sDOF_to_DOFs, sDOF_to_coeffs, partition(sDOF_gids)
-  ) do space, new_DOFs, sDOF_to_DOF, sDOF_to_DOFs, sDOF_to_coeffs, sDOF_ids
-    n_DOFs = num_free_dofs(space) + num_dirichlet_dofs(space) + length(new_DOFs)
-    new_sDOF_to_DOF, new_sDOF_to_DOFs, new_sDOF_to_coeffs, _ = FESpaces.close_slave_constraint_tables(
-      n_DOFs, n_DOFs, sDOF_to_DOF, sDOF_to_DOFs, sDOF_to_coeffs; keys = local_to_global(sDOF_ids)
-    )
-
-    # close! reindexes the constraints locally to follow the topological ordering of the DAG.
-    # We need to apply the same permutation to the sDOF_gids to keep consistency.
-    DOF_to_sDOF = find_inverse_index_map(sDOF_to_DOF, n_DOFs)
-    perm = DOF_to_sDOF[new_sDOF_to_DOF]
-    new_sDOF_ids = LocalIndices(
-      global_length(sDOF_ids), part_id(sDOF_ids), 
-      local_to_global(sDOF_ids)[perm], local_to_owner(sDOF_ids)[perm]
-    )
-
-    return new_sDOF_ids, new_sDOF_to_DOF, new_sDOF_to_DOFs, new_sDOF_to_coeffs
-  end |> tuple_of_arrays
-  sDOF_gids = PRange(sDOF_indices)
 
   # Reindex DOF tables to signed mDOF indices, expand mfdof/mddof gids, etc..
   new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof = reindex_constraints!(
@@ -238,60 +216,247 @@ function generate_constraint_gids(
   return sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof
 end
 
-function consistent_constraints!(
-  sDOF_gids::PRange, DOF_gids::PRange, sDOF_to_DOFs, sDOF_to_coeffs
+# Distributed chain resolution: close on the owner, then communicate, and iterate.
+#
+# Input, per part:
+#   - `sDOF_to_DOFs`, `sDOF_to_coeffs`: slave rows in LOCAL DOF ids. Only the OWNED rows
+#     are read. Their masters must be local DOFs (owned or ghost).
+#   - `DOF_gids`: the [slaves | free masters | dirichlet masters] numbering given by
+#     `concatenate_constraint_gids`. A DOF is a slave iff its gid is `<= length(sDOF_gids)`.
+#
+# Output, per part: the closed rows of ALL local slaves (owned and ghost), in extended
+# local DOF ids, and `new_DOFs: DOF_gid => (DOF_lid, owner)`, the masters that are not
+# local (fictitious DOFs), as expected by `reindex_constraints!`.
+#
+# A row is FINAL if it has no slave entries. Each round, the owners substitute the slave
+# entries whose row is final, and then send their rows to the ghosts. Since slaves are
+# only ever substituted by final rows, an owned row never references a non-local slave,
+# so every row an owner is waiting for arrives through the ghost layer of `sDOF_gids`.
+#
+# The number of rounds is 1 + C, with C the maximum number of owner changes along a
+# chain of constraints. Constraints coming from a single source take one round.
+function close_distributed_constraints(
+  sDOF_gids::PRange, mfdof_gids::PRange, mddof_gids::PRange, DOF_gids::PRange,
+  sDOF_to_DOFs, sDOF_to_coeffs;
+  tol = 1000 * eps(Float64), max_rounds = 10
 )
+  n_sgids = length(sDOF_gids)
+  indices = partition(sDOF_gids)
 
-  # Map to global dofs
-  map(sDOF_to_DOFs, partition(DOF_gids)) do sDOF_to_DOFs, DOF_ids
-    l2g = local_to_global(DOF_ids)
-    data = sDOF_to_DOFs.data
-    for k in eachindex(data)
-      iszero(data[k]) && continue
-      data[k] = l2g[data[k]]
+  # Owned rows in global ids, as two tables with the same pointers: master gids and
+  # coefficients. Ghost rows stay empty (and not final) until they are received.
+  gids, coeffs, is_final = map(
+    sDOF_to_DOFs, sDOF_to_coeffs, indices, partition(DOF_gids)
+  ) do sDOF_to_DOFs, sDOF_to_coeffs, sDOF_ids, DOF_ids
+    DOF_to_gid = local_to_global(DOF_ids)
+
+    ptrs = zeros(Int32, local_length(sDOF_ids) + 1)
+    for s in own_to_local(sDOF_ids)
+      ptrs[s+1] = length(dataview(sDOF_to_DOFs, s))
     end
+    Arrays.length_to_ptrs!(ptrs)
+
+    gids   = Table(Vector{Int}(undef, ptrs[end] - 1), ptrs)
+    coeffs = Table(similar(sDOF_to_coeffs.data, ptrs[end] - 1), ptrs)
+    is_final = fill(false, local_length(sDOF_ids))
+    for s in own_to_local(sDOF_ids)
+      dataview(gids, s) .= view(DOF_to_gid, dataview(sDOF_to_DOFs, s))
+      dataview(coeffs, s) .= dataview(sDOF_to_coeffs, s)
+      is_final[s] = all(>(n_sgids), dataview(gids, s))
+    end
+    return gids, coeffs, is_final
+  end |> tuple_of_arrays
+
+  # Close the owned rows, send them to the ghosts, and repeat while there are open rows
+  n_open = typemax(Int)
+  for _ in 1:max_rounds
+    gids, coeffs = map(gids, coeffs, is_final, indices) do gids, coeffs, is_final, sDOF_ids
+      _close_owned_rows(gids, coeffs, is_final, sDOF_ids, n_sgids, tol)
+    end |> tuple_of_arrays
+    gids, coeffs = _consistent_rows(gids, coeffs, is_final, sDOF_gids)
+
+    n_open_prev = n_open
+    n_open = reduce(+, map(is_final, indices) do is_final, sDOF_ids
+      count(s -> !is_final[s], own_to_local(sDOF_ids))
+    end; init = 0)
+    iszero(n_open) && break
+    n_open < n_open_prev || error("The constraints have a cycle across processors.")
+  end
+  iszero(n_open) || error("""
+    $n_open constraints are still open after $max_rounds rounds. The number of rounds
+    needed is one plus the maximum number of processor boundaries crossed by a chain of
+    constraints. Increase `max_rounds` if this is expected.
+  """)
+
+  # The owners of the masters are not communicated, they are recovered from the gids.
+  # This relies on `generate_gids_by_color` numbering the DOFs of each color (slaves,
+  # free masters, Dirichlet masters) contiguously per processor. The DOF gids are then
+  # sorted by (color, owner), so the first gid of each (color, owner) is all we need.
+  color_to_owner_to_ngids = map((sDOF_gids, mfdof_gids, mddof_gids)) do color_gids
+    gather(map(own_length, partition(color_gids)); destination = :all)
   end
 
-  t1 = consistent!(PVector(map(jagged_array,sDOF_to_DOFs), partition(sDOF_gids)))
-  t2 = consistent!(PVector(map(jagged_array,sDOF_to_coeffs), partition(sDOF_gids)))
-  wait(t1)
+  # Back to local DOF ids. Masters that are not local are appended as fictitious DOFs.
+  return map(
+    gids, coeffs, partition(DOF_gids), color_to_owner_to_ngids...
+  ) do gids, coeffs, DOF_ids, color_to_owner_to_ngids...
+    n_parts = length(first(color_to_owner_to_ngids))
+    first_gids = cumsum(vcat(1, color_to_owner_to_ngids...))
+    find_owner(gid) = mod1(searchsortedlast(first_gids, gid), n_parts)
+    @check all(
+      find_owner(gid) == owner
+      for (gid, owner) in zip(local_to_global(DOF_ids), local_to_owner(DOF_ids))
+    ) "The gids of each color must be contiguous per processor."
 
-  # Map to local dofs, gather external DOFs
-  new_DOFs = map(sDOF_to_DOFs, partition(DOF_gids), partition(sDOF_gids)) do sDOF_to_DOFs, DOF_ids, sDOF_ids
-    rank = part_id(DOF_ids)
-    n_DOF = length(DOF_ids)
-    ptrs = sDOF_to_DOFs.ptrs
-    data = sDOF_to_DOFs.data
-    g2l = global_to_local(DOF_ids)
-    new_DOFs = Dict{Int,Tuple{Int32,Int32}}()
-    for (sdof,owner) in enumerate(local_to_owner(sDOF_ids))
-      for k in ptrs[sdof]:ptrs[sdof+1]-1
-        @assert !iszero(data[k]) # All entries should be nonzero after communication
-        gid = data[k]
-        lid = g2l[gid]
-        if iszero(lid) # Remote DOF
-          lid, dof_owner = get!(new_DOFs,gid,(n_DOF+1,owner))
-          @assert isequal(dof_owner, owner) && !isequal(owner, rank)
-          n_DOF += isequal(lid,n_DOF+1) # Only increment if new
-        end
-        data[k] = lid
+    gid_to_DOF = global_to_local(DOF_ids)
+    n_DOFs     = local_length(DOF_ids)
+    new_DOFs   = Dict{Int,Tuple{Int32,Int32}}()
+    DOFs       = Vector{Int32}(undef, length(gids.data))
+    for (k, gid) in enumerate(gids.data)
+      DOF = gid_to_DOF[gid]
+      if iszero(DOF) # Remote master. Can also appear in owned rows!
+        DOF, _ = get!(() -> (n_DOFs + 1, find_owner(gid)), new_DOFs, gid)
+        n_DOFs = max(n_DOFs, DOF)
       end
+      DOFs[k] = DOF
     end
-    return new_DOFs
+    return new_DOFs, Table(DOFs, gids.ptrs), coeffs
+  end |> tuple_of_arrays
+end
+
+# Closes the owned rows as far as the available final rows allow. Chains of owned rows
+# are followed depth-first, so they never need more than one round.
+function _close_owned_rows(gids::Table, coeffs::Table{T}, is_final, sDOF_ids, n_sgids, tol) where T
+  rank, owner = part_id(sDOF_ids), local_to_owner(sDOF_ids)
+  gid_to_sDOF = global_to_local(sDOF_ids) # Slave gids are the first block of the DOF gids
+
+  new_rows   = Dict{Int,Vector{Pair{Int,T}}}() # sDOF => [gid => coeff, ...]
+  is_pending = s -> owner[s] == rank && !is_final[s] && !haskey(new_rows, s)
+  any(is_pending, 1:length(gids)) || return gids, coeffs
+
+  stack, visiting = Int[], fill(false, length(gids))
+  for root in 1:length(gids)
+    is_pending(root) && push!(stack, root)
+    while !isempty(stack)
+      s = stack[end]
+      if !is_pending(s) # Already closed through another row
+        pop!(stack)
+        continue
+      end
+
+      # The pending rows it depends on go first
+      visiting[s] = true
+      n_stack = length(stack)
+      for gid in dataview(gids, s)
+        gid > n_sgids && continue # True master
+        t = gid_to_sDOF[gid]
+        @check !iszero(t) "An owned constraint references a slave that is not local."
+        is_pending(t) || continue
+        visiting[t] && error("The constraints have a cycle.")
+        push!(stack, t)
+      end
+      length(stack) > n_stack && continue
+      pop!(stack)
+
+      # Substitute the slaves whose row is final by their masters. The other slaves 
+      # have to wait until their owner closes them.
+      row = Pair{Int,T}[]
+      for (gid, coeff) in zip(dataview(gids, s), dataview(coeffs, s))
+        t = (gid > n_sgids) ? 0 : gid_to_sDOF[gid]
+        if iszero(t) || !is_final[t]
+          push!(row, gid => coeff)
+        elseif haskey(new_rows, t)
+          append!(row, (_gid => coeff * _coeff for (_gid, _coeff) in new_rows[t]))
+        else
+          append!(row, (_gid => coeff * _coeff for (_gid, _coeff) in zip(dataview(gids, t), dataview(coeffs, t))))
+        end
+      end
+
+      # Sort by gid, add up the repeated entries and drop the (almost) zero ones
+      sort!(row; by = first)
+      n = 0
+      for (gid, coeff) in row
+        if n > 0 && first(row[n]) == gid
+          row[n] = gid => last(row[n]) + coeff
+        else
+          row[n += 1] = gid => coeff
+        end
+      end
+      resize!(row, n)
+      filter!(e -> abs(last(e)) > tol, row)
+
+      new_rows[s] = row
+      is_final[s] = all(>(n_sgids) ∘ first, row)
+      visiting[s] = false
+    end
   end
 
-  wait(t2)
-  return new_DOFs
+  # New tables, with the closed rows in place of the old ones
+  ptrs = similar(gids.ptrs)
+  for s in 1:length(gids)
+    ptrs[s+1] = haskey(new_rows, s) ? length(new_rows[s]) : length(dataview(gids, s))
+  end
+  Arrays.length_to_ptrs!(ptrs)
+
+  new_gids   = Table(similar(gids.data, ptrs[end] - 1), ptrs)
+  new_coeffs = Table(similar(coeffs.data, ptrs[end] - 1), ptrs)
+  for s in 1:length(gids)
+    if haskey(new_rows, s)
+      map!(first, dataview(new_gids, s), new_rows[s])
+      map!(last, dataview(new_coeffs, s), new_rows[s])
+    else
+      dataview(new_gids, s) .= dataview(gids, s)
+      dataview(new_coeffs, s) .= dataview(coeffs, s)
+    end
+  end
+  return new_gids, new_coeffs
+end
+
+# Overwrites the ghost rows with their owner's. The sizes go first, then the rows.
+function _consistent_rows(gids, coeffs, is_final, sDOF_gids::PRange)
+  indices = partition(sDOF_gids)
+  n_sgids = length(sDOF_gids)
+
+  sizes = map(gids, indices) do gids, sDOF_ids
+    sizes = zeros(Int32, length(gids))
+    for s in own_to_local(sDOF_ids)
+      sizes[s] = length(dataview(gids, s))
+    end
+    return sizes
+  end
+  consistent!(PVector(sizes, indices)) |> wait
+
+  gids, coeffs = map(gids, coeffs, sizes, indices) do gids, coeffs, sizes, sDOF_ids
+    ptrs = pushfirst!(sizes, zero(Int32))
+    Arrays.length_to_ptrs!(ptrs)
+    new_gids   = Table(similar(gids.data, ptrs[end] - 1), ptrs)
+    new_coeffs = Table(similar(coeffs.data, ptrs[end] - 1), ptrs)
+    for s in own_to_local(sDOF_ids)
+      dataview(new_gids, s) .= dataview(gids, s)
+      dataview(new_coeffs, s) .= dataview(coeffs, s)
+    end
+    return new_gids, new_coeffs
+  end |> tuple_of_arrays
+  t1 = consistent!(PVector(map(jagged_array, gids), indices))
+  t2 = consistent!(PVector(map(jagged_array, coeffs), indices))
+  wait(t1); wait(t2)
+
+  map(gids, is_final, indices) do gids, is_final, sDOF_ids
+    for s in ghost_to_local(sDOF_ids)
+      is_final[s] = all(>(n_sgids), dataview(gids, s))
+    end
+  end
+  return gids, coeffs
 end
 
 # Reindexes the master DOF entries in sDOF_to_DOFs (currently holding extended local DOF
-# indices after consistent_constraints!) to signed local mDOF indices (positive = mfdof,
+# indices after close_distributed_constraints) to signed local mDOF indices (positive = mfdof,
 # negative = mddof). Also expands mfdof_gids and mddof_gids to include any fictitious
 # master DOFs that arrived from other processors, and produces mDOF_to_dof / sDOF_to_dof.
 #
 # offsets = cumsum((0, global_length(sDOF_gids), global_length(mfdof_gids), global_length(mddof_gids)))
 # new_DOFs: per-part Dict{Int,Tuple{Int32,Int32}} mapping DOF_global_gid → (DOF_lid, owner),
-#           built by consistent_constraints!.
+#           built by close_distributed_constraints.
 function reindex_constraints!(
   sDOF_gids::PRange, mfdof_gids::PRange, mddof_gids::PRange,
   sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
@@ -340,7 +505,7 @@ function reindex_constraints!(
       if DOF <= n_DOFs
         mDOF = DOF_to_mDOF[DOF]
         data[k] = (mDOF <= n_mfdofs) ? mDOF : -(mDOF - n_mfdofs)
-      else  # fictitious DOF introduced by consistent_constraints!
+      else  # fictitious DOF introduced by close_distributed_constraints
         data[k] = DOF_lid_to_signed_mDOF[DOF]
       end
     end
