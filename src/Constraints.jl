@@ -20,7 +20,7 @@ function generate_distributed_constraints(
     return dof_is_slave
   end
 
-  sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof = 
+  sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof = 
     generate_constraint_gids(cell_gids, spaces, dof_is_slave)
 
   map(sDOF_to_DOF, _sDOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs) do sDOF_to_DOF, _sDOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs
@@ -31,7 +31,7 @@ function generate_distributed_constraints(
 
   return generate_distributed_constraints(
     sDOF_gids, mfdof_gids, mddof_gids, 
-    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
+    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof,
     sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets...
   )
 end
@@ -43,38 +43,16 @@ end
 function generate_distributed_constraints(
   cell_gids::PRange, spaces::AbstractArray{<:FESpace}, callback::Function, dof_is_slave
 )
-  sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof = 
+  sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof = 
     generate_constraint_gids(cell_gids, spaces, dof_is_slave)
 
   return generate_distributed_constraints(
     sDOF_gids, mfdof_gids, mddof_gids,
-    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
+    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof,
     callback(sDOF_to_DOF, sDOF_gids)...
   )
 end
 
-function generate_distributed_constraints(
-  sDOF_gids::PRange, mfdof_gids::PRange, mddof_gids::PRange,
-  sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-  sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets...
-)
-
-  DOF_gids, offsets = concatenate_constraint_gids(
-    sDOF_gids, mfdof_gids, mddof_gids,
-    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF
-  )
-  new_DOFs, sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets = close_distributed_constraints(
-    sDOF_gids, mfdof_gids, mddof_gids, DOF_gids, sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets...
-  )
-
-  new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof = reindex_constraints!(
-    sDOF_gids, mfdof_gids, mddof_gids,
-    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-    sDOF_to_DOFs, new_DOFs, offsets
-  )
-
-  return sDOF_gids, new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets
-end
 
 ###########################################################################################
 ###########################################################################################
@@ -101,7 +79,7 @@ function generate_distributed_constraints(
 
   # Create constraint gids
   dof_is_slave = map(x -> x .> 0, dof_to_constraint)
-  sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof = 
+  sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof = 
     generate_constraint_gids(cell_gids, spaces, dof_is_slave)
 
   # Generate partial constraints and merge them into (inconsistent but complete) slave tables 
@@ -133,22 +111,39 @@ function generate_distributed_constraints(
     return sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets
   end |> tuple_of_arrays
 
-  # Close the constraints and make them consistent
-  DOF_gids, offsets = concatenate_constraint_gids(
+  return generate_distributed_constraints(
+    sDOF_gids, mfdof_gids, mddof_gids,
+    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof,
+    sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets
+  )
+end
+
+###########################################################################################
+###########################################################################################
+###########################################################################################
+## Common to all options: From the constraint gids and the (inconsistent, open) slave tables 
+## in local DOF ids, to the (consistent, closed) slave tables in local master ids.
+
+function generate_distributed_constraints(
+  sDOF_gids::PRange, mfdof_gids::PRange, mddof_gids::PRange,
+  sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof,
+  sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets...
+)
+  DOF_gids, color_to_gid_offset = concatenate_constraint_gids(
     sDOF_gids, mfdof_gids, mddof_gids,
     sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF
   )
-  new_DOFs, sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets = close_distributed_constraints(
-    sDOF_gids, mfdof_gids, mddof_gids, DOF_gids, sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets
+
+  # Close the constraints and make them consistent
+  sDOF_to_gids, sDOF_to_coeffs, sDOF_to_offsets = close_distributed_constraints(
+    sDOF_gids, DOF_gids, sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets...
   )
 
-  # Reindex DOF tables to signed mDOF indices, expand mfdof/mddof gids, etc..
-  new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof = reindex_constraints!(
-    sDOF_gids, mfdof_gids, mddof_gids,
-    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-    sDOF_to_DOFs, new_DOFs, offsets
+  # From DOF gids to signed local master ids, adding the masters that are not local
+  new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof, sDOF_to_mdofs = reindex_constraints(
+    mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof,
+    sDOF_to_gids, color_to_gid_offset
   )
-  sDOF_to_mdofs = sDOF_to_DOFs # Has been reindexed!
 
   return sDOF_gids, new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof, sDOF_to_mdofs, sDOF_to_coeffs, sDOF_to_offsets
 end
@@ -201,27 +196,16 @@ function generate_constraint_gids(
   end
 
   # Generate global master and slave dof ids
-  gids, DOF_to_clid, color_to_clid_to_lid = generate_gids_by_color(
+  gids, _, color_to_clid_to_lid = generate_gids_by_color(
     cell_gids, cell_to_DOFs, DOF_to_color, 3
   )
   sDOF_gids, mfdof_gids, mddof_gids = gids
 
-  sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF = map(
-    DOF_to_clid, color_to_clid_to_lid
-  ) do DOF_to_clid, color_to_clid_to_lid
-    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF = color_to_clid_to_lid
-    n_mfdofs = length(mfdof_to_DOF)
-    DOF_to_mDOF = zeros(Int32,length(DOF_to_clid))
-    for (mfdof, DOF) in enumerate(mfdof_to_DOF)
-      DOF_to_mDOF[DOF] = mfdof
-    end
-    for (mddof, DOF) in enumerate(mddof_to_DOF)
-      DOF_to_mDOF[DOF] = n_mfdofs + mddof
-    end
-    return sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF
+  sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF = map(color_to_clid_to_lid) do color_to_clid_to_lid
+    color_to_clid_to_lid[1], color_to_clid_to_lid[2], color_to_clid_to_lid[3]
   end |> tuple_of_arrays
 
-  return sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof
+  return sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof
 end
 
 # Distributed chain resolution: close on the owner, then communicate, and iterate.
@@ -234,9 +218,8 @@ end
 #   - `DOF_gids`: the [slaves | free masters | dirichlet masters] numbering given by
 #     `concatenate_constraint_gids`. A DOF is a slave iff its gid is `<= length(sDOF_gids)`.
 #
-# Output, per part: the closed rows and offsets of ALL local slaves (owned and ghost), in 
-# extended local DOF ids, and `new_DOFs: DOF_gid => (DOF_lid, owner)`, the masters that 
-# are not local (fictitious DOFs), as expected by `reindex_constraints!`.
+# Output, per part: the closed rows and offsets of ALL local slaves (owned and ghost). 
+# The rows are given in DOF gids, since their masters do not need to be local.
 #
 # A row is FINAL if it has no slave entries. Each round, the owners substitute the slave
 # entries whose row is final, and then send their rows to the ghosts. Since slaves are
@@ -250,8 +233,7 @@ end
 # the coefficient of a fictitious "unit" master whose gid is one past the last DOF gid. 
 # When a slave is substituted its offset is scaled and accumulated like any other entry.
 function close_distributed_constraints(
-  sDOF_gids::PRange, mfdof_gids::PRange, mddof_gids::PRange, DOF_gids::PRange,
-  sDOF_to_DOFs, sDOF_to_coeffs, 
+  sDOF_gids::PRange, DOF_gids::PRange, sDOF_to_DOFs, sDOF_to_coeffs, 
   sDOF_to_offsets = map(c -> zeros(eltype(c.data), length(c)), sDOF_to_coeffs);
   tol = 1000 * eps(Float64), max_rounds = 10
 )
@@ -308,54 +290,25 @@ function close_distributed_constraints(
     constraints. Increase `max_rounds` if this is expected.
   """)
 
-  # The owners of the masters are not communicated, they are recovered from the gids.
-  # This relies on `generate_gids_by_color` numbering the DOFs of each color (slaves,
-  # free masters, Dirichlet masters) contiguously per processor. The DOF gids are then
-  # sorted by (color, owner), so the first gid of each (color, owner) is all we need.
-  color_to_owner_to_ngids = map((sDOF_gids, mfdof_gids, mddof_gids)) do color_gids
-    gather(map(own_length, partition(color_gids)); destination = :all)
-  end
-
-  # Back to local DOF ids. Masters that are not local are appended as fictitious DOFs,
-  # and the unit masters are taken out of the rows, into the offsets.
-  return map(
-    gids, coeffs, partition(DOF_gids), color_to_owner_to_ngids...
-  ) do gids, coeffs, DOF_ids, color_to_owner_to_ngids...
-    n_parts = length(first(color_to_owner_to_ngids))
-    first_gids = cumsum(vcat(1, color_to_owner_to_ngids...))
-    find_owner(gid) = mod1(searchsortedlast(first_gids, gid), n_parts)
-    @check all(
-      find_owner(gid) == owner
-      for (gid, owner) in zip(local_to_global(DOF_ids), local_to_owner(DOF_ids))
-    ) "The gids of each color must be contiguous per processor."
-
-    gid_to_DOF = global_to_local(DOF_ids)
-    n_DOFs     = local_length(DOF_ids)
-    new_DOFs   = Dict{Int,Tuple{Int32,Int32}}()
-    offsets    = zeros(eltype(coeffs.data), length(gids))
-    ptrs       = similar(gids.ptrs)
-    DOFs       = Vector{Int32}(undef, length(gids.data))
-    k = 0
+  # Take the unit masters out of the rows, into the offsets
+  return map(gids, coeffs) do gids, coeffs
+    offsets = zeros(eltype(coeffs.data), length(gids))
+    ptrs = similar(gids.ptrs)
+    ptrs[1] = k = 1
     for s in 1:length(gids)
       for (gid, coeff) in zip(dataview(gids, s), dataview(coeffs, s))
         if gid == unit_gid
           offsets[s] = coeff
-          continue
+        else
+          gids.data[k], coeffs.data[k] = gid, coeff
+          k += 1
         end
-        DOF = gid_to_DOF[gid]
-        if iszero(DOF) # Remote master. Can also appear in owned rows!
-          DOF, _ = get!(() -> (n_DOFs + 1, find_owner(gid)), new_DOFs, gid)
-          n_DOFs = max(n_DOFs, DOF)
-        end
-        k += 1
-        DOFs[k], coeffs.data[k] = DOF, coeff
       end
-      ptrs[s+1] = k + 1
+      ptrs[s+1] = k
     end
-    ptrs[1] = 1
-    resize!(DOFs, k)
-    resize!(coeffs.data, k)
-    return new_DOFs, Table(DOFs, ptrs), Table(coeffs.data, ptrs), offsets
+    resize!(gids.data, k - 1)
+    resize!(coeffs.data, k - 1)
+    return Table(gids.data, ptrs), Table(coeffs.data, ptrs), offsets
   end |> tuple_of_arrays
 end
 
@@ -400,10 +353,9 @@ function _close_owned_rows(gids::Table, coeffs::Table{T}, is_final, sDOF_ids, n_
         t = (gid > n_sgids) ? 0 : gid_to_sDOF[gid]
         if iszero(t) || !is_final[t]
           push!(row, gid => coeff)
-        elseif haskey(new_rows, t)
-          append!(row, (_gid => coeff * _coeff for (_gid, _coeff) in new_rows[t]))
         else
-          append!(row, (_gid => coeff * _coeff for (_gid, _coeff) in zip(dataview(gids, t), dataview(coeffs, t))))
+          row_t = haskey(new_rows, t) ? new_rows[t] : zip(dataview(gids, t), dataview(coeffs, t))
+          append!(row, (gid_t => coeff * coeff_t for (gid_t, coeff_t) in row_t))
         end
       end
 
@@ -484,87 +436,74 @@ function _consistent_rows(gids, coeffs, is_final, sDOF_gids::PRange)
   return gids, coeffs
 end
 
-# Reindexes the master DOF entries in sDOF_to_DOFs (currently holding extended local DOF
-# indices after close_distributed_constraints) to signed local mDOF indices (positive = mfdof,
-# negative = mddof). Also expands mfdof_gids and mddof_gids to include any fictitious
-# master DOFs that arrived from other processors, and produces mDOF_to_dof / sDOF_to_dof.
+# Converts the closed rows from DOF gids to signed local master ids (positive = mfdof,
+# negative = mddof). The masters that are not local (they can also appear in owned rows!)
+# are added as ghosts to `mfdof_gids` and `mddof_gids`, and have no dof in the local 
+# space, i.e. `mDOF_to_dof == 0`.
 #
-# offsets = cumsum((0, global_length(sDOF_gids), global_length(mfdof_gids), global_length(mddof_gids)))
-# new_DOFs: per-part Dict{Int,Tuple{Int32,Int32}} mapping DOF_global_gid → (DOF_lid, owner),
-#           built by close_distributed_constraints.
-function reindex_constraints!(
-  sDOF_gids::PRange, mfdof_gids::PRange, mddof_gids::PRange,
-  sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-  sDOF_to_DOFs, new_DOFs, offsets
+# The owners of those masters are not communicated, they are recovered from their gids.
+# This relies on `generate_gids_by_color` numbering the gids of each color contiguously 
+# per processor, so that the first gid of each processor is all we need.
+function reindex_constraints(
+  mfdof_gids::PRange, mddof_gids::PRange,
+  sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof,
+  sDOF_to_gids, color_to_gid_offset
 )
-  new_mfdof_indices, new_mddof_indices, mDOF_to_dof, sDOF_to_dof = map(
-    partition(mfdof_gids), partition(mddof_gids),
-    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-    sDOF_to_DOFs, new_DOFs
-  ) do mfdof_ids, mddof_ids,
-      sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof,
-      sDOF_to_DOFs, new_DOFs
+  mfdof_owner_to_ngids, mddof_owner_to_ngids = map((mfdof_gids, mddof_gids)) do gids
+    gather(map(own_length, partition(gids)); destination = :all)
+  end
 
-    n_DOFs   = length(DOF_to_mDOF)
-    n_mfdofs = length(mfdof_to_DOF)
-    n_mddofs = length(mddof_to_DOF)
+  new_mfdof_indices, new_mddof_indices, mDOF_to_dof, sDOF_to_dof, sDOF_to_mdofs = map(
+    partition(mfdof_gids), partition(mddof_gids), mfdof_owner_to_ngids, mddof_owner_to_ngids,
+    sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof, sDOF_to_gids
+  ) do mfdof_ids, mddof_ids, mfdof_owner_to_ngids, mddof_owner_to_ngids,
+      sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof, sDOF_to_gids
 
-    # Classify each fictitious DOF as mfdof or mddof using its global DOF gid,
-    # assign it a new local mDOF lid, and record the DOF_lid → signed_mDOF_lid
-    # mapping needed for the sDOF_to_DOFs conversion below.
-    new_mfdof = Dict{Int,Tuple{Int32,Int32}}()
-    new_mddof = Dict{Int,Tuple{Int32,Int32}}()
-    DOF_lid_to_signed_mDOF = Dict{Int,Int32}()
-    n_new_mfdofs = 0
-    n_new_mddofs = 0
-    for (DOF_gid, (DOF_lid, owner)) in new_DOFs
-      if DOF_gid <= offsets[3]  # mfdof: offsets[2] < DOF_gid <= offsets[3]
-        n_new_mfdofs += 1
-        mfdof_gid = DOF_gid - offsets[2]
-        mfdof_lid = Int32(n_mfdofs + n_new_mfdofs)
-        new_mfdof[mfdof_gid] = (mfdof_lid, owner)
-        DOF_lid_to_signed_mDOF[DOF_lid] = mfdof_lid
-      else  # mddof: offsets[3] < DOF_gid <= offsets[4]
-        n_new_mddofs += 1
-        mddof_gid = DOF_gid - offsets[3]
-        mddof_lid = Int32(n_mddofs + n_new_mddofs)
-        new_mddof[mddof_gid] = (mddof_lid, owner)
-        DOF_lid_to_signed_mDOF[DOF_lid] = -mddof_lid
-      end
+    # For free and Dirichlet masters: local ids, first gid of each owner, new ghosts
+    free, diri = map(
+      (mfdof_ids, mddof_ids), (mfdof_owner_to_ngids, mddof_owner_to_ngids)
+    ) do ids, owner_to_ngids
+      owner_to_first_gid = cumsum(vcat(1, owner_to_ngids))
+      @check all(
+        searchsortedlast(owner_to_first_gid, gid) == owner
+        for (gid, owner) in zip(local_to_global(ids), local_to_owner(ids))
+      ) "The gids of each color must be contiguous per processor."
+      return ids, owner_to_first_gid, Dict{Int,Tuple{Int32,Int32}}() # gid => (lid, owner)
     end
 
-    # Reindex sDOF_to_DOFs.data in-place: local DOF indices → signed local mDOF indices
-    data = sDOF_to_DOFs.data
-    for k in eachindex(data)
-      DOF = data[k]
-      if DOF <= n_DOFs
-        mDOF = DOF_to_mDOF[DOF]
-        data[k] = (mDOF <= n_mfdofs) ? mDOF : -(mDOF - n_mfdofs)
-      else  # fictitious DOF introduced by close_distributed_constraints
-        data[k] = DOF_lid_to_signed_mDOF[DOF]
+    mdofs = Vector{Int32}(undef, length(sDOF_to_gids.data))
+    for (k, DOF_gid) in enumerate(sDOF_to_gids.data)
+      @check DOF_gid > color_to_gid_offset[2] "The constraints are not closed."
+      is_free = DOF_gid <= color_to_gid_offset[3]
+      ids, owner_to_first_gid, new_ids = is_free ? free : diri
+      gid = DOF_gid - color_to_gid_offset[is_free ? 2 : 3]
+      lid = global_to_local(ids)[gid]
+      if iszero(lid)
+        lid, _ = get!(new_ids, gid) do
+          Int32(local_length(ids) + length(new_ids) + 1), Int32(searchsortedlast(owner_to_first_gid, gid))
+        end
       end
+      mdofs[k] = is_free ? lid : -lid
     end
+    sDOF_to_mdofs = Table(mdofs, sDOF_to_gids.ptrs)
 
-    # mDOF_to_dof layout: [orig mfdofs | new fictitious mfdofs (0) | orig mddofs | new fictitious mddofs (0)]
-    mDOF_to_dof = zeros(Int32, n_mfdofs + n_new_mfdofs + n_mddofs + n_new_mddofs)
+    # mDOF_to_dof layout: [local mfdofs | new mfdofs (0) | local mddofs | new mddofs (0)]
+    new_mfdof_ids = expand_gids(mfdof_ids, free[3])
+    new_mddof_ids = expand_gids(mddof_ids, diri[3])
+    n_mfdofs = local_length(new_mfdof_ids)
+    mDOF_to_dof = zeros(Int32, n_mfdofs + local_length(new_mddof_ids))
     for (mfdof, DOF) in enumerate(mfdof_to_DOF)
       mDOF_to_dof[mfdof] = DOF_to_dof[DOF]
     end
-    mddof_offset = n_mfdofs + n_new_mfdofs
     for (mddof, DOF) in enumerate(mddof_to_DOF)
-      mDOF_to_dof[mddof_offset + mddof] = DOF_to_dof[DOF]
+      mDOF_to_dof[n_mfdofs + mddof] = DOF_to_dof[DOF]
     end
-
     sDOF_to_dof = DOF_to_dof[sDOF_to_DOF]
 
-    new_mfdof_ids = expand_gids(mfdof_ids, new_mfdof)
-    new_mddof_ids = expand_gids(mddof_ids, new_mddof)
-    return new_mfdof_ids, new_mddof_ids, mDOF_to_dof, sDOF_to_dof
+    return new_mfdof_ids, new_mddof_ids, mDOF_to_dof, sDOF_to_dof, sDOF_to_mdofs
   end |> tuple_of_arrays
 
-  new_mfdof_gids = PRange(new_mfdof_indices)
-  new_mddof_gids = PRange(new_mddof_indices)
-  return new_mfdof_gids, new_mddof_gids, mDOF_to_dof, sDOF_to_dof
+  return PRange(new_mfdof_indices), PRange(new_mddof_indices), mDOF_to_dof, sDOF_to_dof, sDOF_to_mdofs
 end
 
 # Can be replaced by union_ghost in PartitionedArrays v0.5
@@ -592,7 +531,8 @@ function concatenate_constraint_gids(
     @views a_l2g[b2a] .= local_to_global(b_ids) .+ o
     @views a_l2o[b2a] .= local_to_owner(b_ids)
   end
-  offsets = cumsum((0, map(length, (sDOF_gids, mfdof_gids, mddof_gids))...))
+  # DOF gids = [slaves | free masters | Dirichlet masters]
+  color_to_gid_offset = cumsum((0, map(length, (sDOF_gids, mfdof_gids, mddof_gids))...))
   DOF_gids_indices = map(
     partition(sDOF_gids), partition(mfdof_gids), partition(mddof_gids),
     sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF
@@ -600,60 +540,10 @@ function concatenate_constraint_gids(
     n_DOFs = length(sDOF_to_DOF) + length(mfdof_to_DOF) + length(mddof_to_DOF)
     lid_to_gid   = Vector{Int}(undef, n_DOFs)
     lid_to_owner = Vector{Int32}(undef, n_DOFs)
-    map_b_to_a!(lid_to_gid, lid_to_owner, sDOF_to_DOF, s_ids, offsets[1])
-    map_b_to_a!(lid_to_gid, lid_to_owner, mfdof_to_DOF, mf_ids, offsets[2])
-    map_b_to_a!(lid_to_gid, lid_to_owner, mddof_to_DOF, md_ids, offsets[3])
-    LocalIndices(offsets[end], part_id(s_ids), lid_to_gid, lid_to_owner)
+    map_b_to_a!(lid_to_gid, lid_to_owner, sDOF_to_DOF, s_ids, color_to_gid_offset[1])
+    map_b_to_a!(lid_to_gid, lid_to_owner, mfdof_to_DOF, mf_ids, color_to_gid_offset[2])
+    map_b_to_a!(lid_to_gid, lid_to_owner, mddof_to_DOF, md_ids, color_to_gid_offset[3])
+    LocalIndices(color_to_gid_offset[end], part_id(s_ids), lid_to_gid, lid_to_owner)
   end
-  return PRange(DOF_gids_indices), offsets
+  return PRange(DOF_gids_indices), color_to_gid_offset
 end
-
-###########################################################################################
-###########################################################################################
-###########################################################################################
-## OPTION 3: Single-constraint set, generated from global space and (possibly) non-local masters.
-# TODO: I am not 100% sure how to make this useful. In what kind of situations would 
-#       we have non-local masters but no global numbering? It is weird.
-
-# This function allows for non-local masters, but REQUIRES a pre-existing global numbering 
-# for the original dofs.
-# function generate_constraint_gids(
-#   DOF_gids::PRange, sDOF_to_DOF::AbstractArray{<:AbstractVector}, sDOF_to_DOFs, DOF_to_isdirichlet
-# )
-#   DOF_to_color = map(
-#     partition(DOF_gids), sDOF_to_DOF, sDOF_to_DOFs, DOF_to_isdirichlet
-#   ) do DOF_ids, sDOF_to_DOF, sDOF_to_DOFs, DOF_to_isdirichlet
-#     DOF_to_color = zeros(Int8, length(DOF_ids))
-#     DOF_to_oDOF = local_to_own(DOF_ids)
-#     for (sDOF, DOF) in enumerate(sDOF_to_DOF)
-#       iszero(DOF_to_oDOF[DOF]) && continue # Ghost DOF, ignore
-#       DOF_to_color[DOF] = 1
-#       for DOF2 in dataview(sDOF_to_DOFs, sDOF)
-#         DOF_to_color[DOF2] = 2 + Int8(DOF_to_isdirichlet[DOF2])
-#       end
-#     end
-#     return DOF_to_color
-#   end
-#   wait(consistent!(PVector(DOF_to_color, partition(DOF_gids))))
-# 
-#   sDOF_gids, mfdof_gids, mddof_gids = split_gids_by_color(
-#     DOF_gids, DOF_to_color, 3
-#   )
-# 
-#   mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF = map(
-#     DOF_to_color
-#   ) do DOF_to_clid, color_to_clid_to_lid
-#     sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF = color_to_clid_to_lid
-#     n_mfdofs = length(mfdof_to_DOF)
-#     DOF_to_mDOF = zeros(Int32,length(DOF_to_clid))
-#     for (mfdof, DOF) in enumerate(mfdof_to_DOF)
-#       DOF_to_mDOF[DOF] = mfdof
-#     end
-#     for (mddof, DOF) in enumerate(mddof_to_DOF)
-#       DOF_to_mDOF[DOF] = n_mfdofs + mddof
-#     end
-#     return sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF
-#   end |> tuple_of_arrays
-# 
-#   return sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_mDOF, DOF_to_dof
-# end
