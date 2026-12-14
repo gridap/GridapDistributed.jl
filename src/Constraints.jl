@@ -1,32 +1,42 @@
 #############################
 ## OPTION 1: Single-constraint set, generated from local spaces and local masters.
 
+# The constraints are given, for each part, as slave tables in the dof numbering of the 
+# local space, i.e. signed dofs (free > 0, Dirichlet < 0):
+#   - `_sDOF_to_dof`: the slaves, in any order. Both free and Dirichlet dofs can be slaves.
+#   - `_sDOF_to_dofs`, `_sDOF_to_coeffs`: their masters and coefficients.
+#   - `_sDOF_to_offsets`: optional, their offsets for affine constraints,
+#     i.e. `u_s = sum_m c_sm u_m + g_s`.
+#
 # This function REQUIRES that :
-#   - all `DOFs` are LOCAL (i.e. no masters on other processors)
+#   - all masters are LOCAL (i.e. no masters on other processors)
 #   - The OWNED constraints are filled in, GHOST constraints are allocated (but will be thrown away)
 #
 # The reason we require this is because we rely on the local space cell_to_dofs to generate
 # the global constraint and master gids. 
 #
-# The constraints can be affine, i.e. `u_s = sum_m c_sm u_m + g_s`. The offsets `g_s` are
-# optional, and given for each local slave (only the OWNED ones are read).
+# The slaves are renumbered: the returned `sDOF_to_dof` gives the new ordering.
 function generate_distributed_constraints(
   cell_gids::PRange, spaces::AbstractArray{<:FESpace},
-  _sDOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_offsets...
+  _sDOF_to_dof, _sDOF_to_dofs, _sDOF_to_coeffs, _sDOF_to_offsets...
 )
-  dof_is_slave = map(spaces, _sDOF_to_dof) do space, _sDOF_to_dof
-    dof_is_slave = fill(false, num_free_dofs(space))
-    dof_is_slave[_sDOF_to_dof] .= true
-    return dof_is_slave
+  DOF_is_slave = map(spaces, _sDOF_to_dof) do space, _sDOF_to_dof
+    nfree = num_free_dofs(space)
+    DOF_is_slave = fill(false, nfree + num_dirichlet_dofs(space))
+    for dof in _sDOF_to_dof
+      DOF_is_slave[FESpaces._dof_to_DOF(dof,nfree)] = true
+    end
+    return DOF_is_slave
   end
 
   sDOF_gids, mfdof_gids, mddof_gids, sDOF_to_DOF, mfdof_to_DOF, mddof_to_DOF, DOF_to_dof = 
-    generate_constraint_gids(cell_gids, spaces, dof_is_slave)
+    generate_constraint_gids(cell_gids, spaces, DOF_is_slave)
 
-  map(sDOF_to_DOF, _sDOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs) do sDOF_to_DOF, _sDOF_to_dof, sDOF_to_DOFs, sDOF_to_coeffs
-    @notimplementedif sDOF_to_DOF != _sDOF_to_dof """
-      TODO: Apply permutation to tables
-    """
+  sDOF_to_DOFs, sDOF_to_coeffs, sDOF_to_row = map(
+    reindex_slave_tables, spaces, sDOF_to_DOF, _sDOF_to_dof, _sDOF_to_dofs, _sDOF_to_coeffs
+  ) |> tuple_of_arrays
+  sDOF_to_offsets = map(_sDOF_to_offsets) do _sDOF_to_offsets
+    map(getindex, _sDOF_to_offsets, sDOF_to_row)
   end
 
   return generate_distributed_constraints(
@@ -153,6 +163,44 @@ end
 ###########################################################################################
 # Helpers
 
+# From slave tables in the (signed) dof ids of a local space, given in any order, to the
+# tables the framework works with: one row per slave in `sDOF_to_DOF`, in that order, with
+# the masters as DOFs (Dirichlet dofs "past the end" of the free ones).
+#
+# The input tables can have more slaves than the ones asked for. Null masters, used as 
+# placeholders, are kept. Also returns, for each slave, its row in the input tables.
+function reindex_slave_tables(
+  space::FESpace, sDOF_to_DOF, _sDOF_to_dof, _sDOF_to_dofs::Table, _sDOF_to_coeffs::Table
+)
+  nfree = num_free_dofs(space)
+  DOF_to_row = zeros(Int32, nfree + num_dirichlet_dofs(space))
+  for (row, dof) in enumerate(_sDOF_to_dof)
+    DOF_to_row[FESpaces._dof_to_DOF(dof,nfree)] = row
+  end
+  sDOF_to_row = DOF_to_row[sDOF_to_DOF]
+  @check all(!iszero, sDOF_to_row) "There are slaves without a row in the given tables."
+
+  _ptrs = _sDOF_to_dofs.ptrs
+  ptrs = zeros(Int32, length(sDOF_to_row)+1)
+  for (sDOF, row) in enumerate(sDOF_to_row)
+    ptrs[sDOF+1] = _ptrs[row+1] - _ptrs[row]
+  end
+  Arrays.length_to_ptrs!(ptrs)
+
+  DOFs = Vector{Int32}(undef, ptrs[end]-1)
+  coeffs = Vector{eltype(_sDOF_to_coeffs.data)}(undef, ptrs[end]-1)
+  for (sDOF, row) in enumerate(sDOF_to_row)
+    for (k, _k) in zip(ptrs[sDOF]:(ptrs[sDOF+1]-1), _ptrs[row]:(_ptrs[row+1]-1))
+      DOFs[k] = FESpaces._dof_to_DOF(_sDOF_to_dofs.data[_k],nfree)
+      coeffs[k] = _sDOF_to_coeffs.data[_k]
+    end
+  end
+
+  return Table(DOFs,ptrs), Table(coeffs,ptrs), sDOF_to_row
+end
+
+# `dof_is_slave` is a mask on the free dofs of each local space, or on all its DOFs 
+# (free and Dirichlet) if Dirichlet dofs can also be slaves.
 function generate_constraint_gids(
   cell_gids::PRange, spaces::AbstractArray{<:FESpace}, dof_is_slave
 )
@@ -168,7 +216,11 @@ function generate_constraint_gids(
       nlDOFs = nfree + ndir
       dof_reindex = PosNegReindex(Int32(1):Int32(nfree),Int32(nfree+1):Int32(nlDOFs))
       cell_to_DOFs = lazy_map(Broadcasting(dof_reindex),get_cell_dof_ids(space))
-      DOF_is_slave = vcat(dof_is_slave, zeros(eltype(dof_is_slave),ndir))
+      if length(dof_is_slave) == nlDOFs
+        DOF_is_slave = dof_is_slave
+      else
+        DOF_is_slave = vcat(dof_is_slave, zeros(eltype(dof_is_slave),ndir))
+      end
       DOF_to_dof = vcat(Int32(1):Int32(nfree),-(Int32(1):Int32(ndir)))
     end
     return cell_to_DOFs, DOF_is_slave, DOF_to_dof
