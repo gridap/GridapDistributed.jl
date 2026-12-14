@@ -40,7 +40,7 @@ export get_cell_gids
 export get_face_gids
 
 export local_views, get_parts
-export with_ghost, no_ghost
+export with_ghost, no_ghost, single_ghost
 
 export redistribute
 
@@ -73,5 +73,7 @@ include("PatchAssemblers.jl")
 include("Redistribution.jl")
 
 include("Adaptivity.jl")
+
+include("Constraints.jl")
 
 end # module

@@ -27,6 +27,9 @@ function all_tests(distribute, parts)
     PeriodicBCsTests.main(distribute, parts)
     PArrays.toc!(t, "PeriodicBCs")
 
+    ConstraintsTests.main(distribute, parts)
+    PArrays.toc!(t, "Constraints")
+
     if prod(parts) == 4
       ConstantFESpacesTests.main(distribute, parts)
       PArrays.toc!(t, "ConstantFESpaces")

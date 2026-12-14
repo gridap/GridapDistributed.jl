@@ -18,6 +18,7 @@ if TESTCASE ∈ ("all", "seq-fespaces")
   @time @testset "issue_142"        begin include("issue_142.jl") end
   @time @testset "ZeroMeanFESpaces" begin include("ZeroMeanFESpacesTests.jl") end
   @time @testset "PeriodicBCs"      begin include("PeriodicBCsTests.jl") end
+  @time @testset "Constraints"      begin include("ConstraintsTests.jl") end
 end
 
 if TESTCASE ∈ ("all", "seq-physics")

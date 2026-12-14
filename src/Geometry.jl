@@ -1,9 +1,11 @@
 
 struct WithGhost end
 struct NoGhost end
+struct SingleGhost end
 
 const with_ghost = WithGhost()
 const no_ghost = NoGhost()
+const single_ghost = SingleGhost()
 
 # We do not inherit from Grid on purpose.
 # This object cannot implement the Grid interface in a strict sense
@@ -804,6 +806,10 @@ end
   return remove_ghost_cells(trian,cell_gids)
 end
 
+@inline function filter_cells_when_needed(portion::SingleGhost,cell_gids,trian)
+  return remove_extra_ghost_cells(trian,cell_gids)
+end
+
 # Removing ghost cells
 
 struct RemoveGhostsMetadata{A}
@@ -844,6 +850,33 @@ function remove_ghost_cells(glue::FaceToFaceGlue,trian,gids)
   tcell_to_part  = view(mcell_to_part,tcell_to_mcell)
   tcell_to_mask  = tcell_to_part .== part_id(gids)
   view(trian, findall(tcell_to_mask))
+end
+
+# Removing all ghost cells but the first layer, i.e. keeps the owned cells and the 
+# ghost cells sharing at least a vertex with them.
+
+function remove_extra_ghost_cells(trian::Triangulation,gids)
+  Dt   = num_cell_dims(trian)
+  glue = get_glue(trian,Val(Dt))
+  remove_extra_ghost_cells(glue,trian,gids)
+end
+
+function remove_extra_ghost_cells(glue::FaceToFaceGlue,trian,gids)
+  rank = part_id(gids)
+  tcell_to_mcell = glue.tface_to_mface
+  mcell_to_owner = local_to_owner(gids)
+
+  G = compute_cell_graph(get_background_model(trian))
+
+  mcell_to_mask = fill(false,length(mcell_to_owner))
+  for mcell in tcell_to_mcell
+    (mcell_to_owner[mcell] != rank) && continue
+    nbors = view(rowvals(G), nzrange(G,mcell))
+    mcell_to_mask[nbors] .= true
+  end
+  tcell_to_mask = mcell_to_mask[tcell_to_mcell]
+
+  return view(trian, findall(tcell_to_mask))
 end
 
 function remove_ghost_cells(glue::SkeletonPair,trian::SkeletonTriangulation,gids)
