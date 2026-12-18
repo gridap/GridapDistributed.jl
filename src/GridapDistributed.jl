@@ -44,6 +44,8 @@ export with_ghost, no_ghost
 
 export redistribute
 
+export assemble_coo_with_column_owner!
+
 include("PArraysExtras.jl")
 
 include("BlockPartitionedArrays.jl")
