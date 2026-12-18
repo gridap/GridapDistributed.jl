@@ -1045,6 +1045,15 @@ function _assemble_coo!(I,J,V,rows::Vector{<:PRange};owners=nothing)
   end
 end
 
+"""
+    assemble_coo_with_column_owner!(I,J,V,row_partition,Jown) -> Task
+
+Like `PartitionedArrays.assemble_coo!`, but each entry also carries the owner of its column.
+`I`, `J`, `V` and `Jown` hold, for each part, the global row and column ids, the values and the
+column owners of its COO entries. The entries whose row is owned by another part are sent to that
+part, and their values are set to zero in the sender. The received entries are appended to
+`I`, `J`, `Jown` and `V`. Returns a task; `fetch` gives `(I,J,Jown,V)`.
+"""
 function assemble_coo_with_column_owner!(I,J,V,row_partition,Jown)
   """
     Returns three JaggedArrays with the coo triplets
