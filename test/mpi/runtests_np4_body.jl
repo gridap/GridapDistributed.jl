@@ -25,7 +25,11 @@ function all_tests(distribute, parts)
     PArrays.toc!(t, "ZeroMeanFESpaces")
 
     PeriodicBCsTests.main(distribute, parts)
+    PeriodicBCsTests.main(distribute, parts; ghost=map(i->2,parts))
     PArrays.toc!(t, "PeriodicBCs")
+
+    ConstraintsTests.main(distribute, parts)
+    PArrays.toc!(t, "Constraints")
 
     if prod(parts) == 4
       ConstantFESpacesTests.main(distribute, parts)
