@@ -78,7 +78,7 @@ end
 # (i.e. we cannot arbitrarily combine constraints from different sets on the same DOF).
 # Also, this means that, for each constraint set, 
 #    `` c_callback(csDOF_to_DOF, csDOF_gids) ``
-# might not asked for ALL possible slaves in that set, but only a subset of them
+# might not be asked for ALL possible slaves in that set, but only a subset of them
 # (e.g. only the ones that have been selected). The callbacks need to account for that.
 #
 # Each callback returns `(csDOF_to_DOFs, csDOF_to_coeffs)`, or 

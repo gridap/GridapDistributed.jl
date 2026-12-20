@@ -393,7 +393,6 @@ function Geometry.CartesianDiscreteModel(pdesc::DistributedCartesianDescriptor)
   desc = pdesc.descriptor
   isperiodic = desc.isperiodic
   if any(isperiodic)
-    @notimplementedif pdesc.ghost != map(i->true,pdesc.mesh_partition)
     models, cell_indices = _cartesian_model_with_periodic_bcs(pdesc)
   else
     nc = desc.partition
@@ -414,18 +413,19 @@ end
 
 function _cartesian_model_with_periodic_bcs(pdesc::DistributedCartesianDescriptor)
   ranks, parts, desc = pdesc.ranks, pdesc.mesh_partition, pdesc.descriptor
+  ghost = map(Int,pdesc.ghost) # Number of ghost layers per direction
 
   # We create and extended CartesianDescriptor for the local models:
   # If a direction is periodic and partitioned:
-  #   - we add a ghost cell at either side, which will be made periodic by the index partition.
+  #   - we add the ghost layers at either side, which will be made periodic by the index partition.
   #   - We move the origin to accomodate the new cells.
   #   - We turn OFF the periodicity in the local model, since periodicity will be taken care of
   #     by the global index partition.
   _map = desc.map #! Important: the map should be periodic if you want to integrate on the ghost cells.
   _sizes  = desc.sizes
-  _origin, _partition, _isperiodic = map(parts,desc.isperiodic,Tuple(desc.origin),_sizes,desc.partition) do np,isp,o,h,nc
+  _origin, _partition, _isperiodic = map(parts,desc.isperiodic,Tuple(desc.origin),_sizes,desc.partition,ghost) do np,isp,o,h,nc,g
     if isp && (np != 1)
-      return o-h, nc+2, false
+      return o-g*h, nc+2*g, false
     else
       return o, nc, isp
     end
@@ -435,9 +435,8 @@ function _cartesian_model_with_periodic_bcs(pdesc::DistributedCartesianDescripto
   # We create the global index partition, which has the original number of cells per direction.
   # Globally, the periodicity is turned ON in the directions which are periodic and partitioned
   # (if a direction is not partitioned, the periodicity is handled locally).
-  ghost = map(i->true,parts)
   global_isperiodic = map((isp,np) -> (np==1) ? false : isp, desc.isperiodic,parts)
-  global_partition = uniform_partition(ranks,parts,desc.partition,ghost,global_isperiodic)
+  global_partition = _uniform_partition(ranks,parts,desc.partition,ghost,global_isperiodic)
 
   # We create the local models:
   #  - We create the cartesian ranges for the extended partition, taking into account the periodicity
@@ -446,8 +445,9 @@ function _cartesian_model_with_periodic_bcs(pdesc::DistributedCartesianDescripto
   #    that are periodic and NOT partitioned.
   ranges = map(ranks) do rank
     p = Tuple(CartesianIndices(parts)[rank])
-    ranges = map(PartitionedArrays.local_range,p,parts,desc.partition,ghost,global_isperiodic)
-    return map((r,isp,g,np) -> (isp && g && (np != 1)) ? r .+ 1 : r, ranges,global_isperiodic,ghost,parts)
+    ranges = map(_local_range,p,parts,desc.partition,ghost,global_isperiodic)
+    @check all(map((r,nc) -> length(r) <= nc, ranges, desc.partition)) "Too many ghost layers: a cell would be repeated in the local portion of a periodic model."
+    return map((r,isp,g) -> isp ? r .+ g : r, ranges,global_isperiodic,ghost)
   end
   cgids  = CartesianIndices(_partition)
   models = map(ranges) do range
